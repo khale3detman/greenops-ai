@@ -18,24 +18,31 @@ from shared.schemas import (
 SCENARIOS_CATALOG = [
     {
         "scenario_id": "scenario_01",
-        "title_en": "Scenario 01: Nighttime Base-Load Spike",
-        "title_ar": "السيناريو 01: ارتفاع استهلاك الكهرباء أثناء الليل",
+        "title_en": "Scenario 01: Nighttime Base-Load Spike (True Outlier)",
+        "title_ar": "السيناريو 01: ارتفاع استهلاك الكهرباء أثناء الليل (هدر شاذ)",
         "description_en": "Unexplained 60.7% surge at 02:00 AM in a College Laboratory despite mild outdoor weather.",
         "description_ar": "قفزة غير مبررة بنسبة 60.7% الساعة 2 فجراً في مبنى معامل جامعي رغم اعتدال الطقس.",
     },
     {
         "scenario_id": "scenario_02",
-        "title_en": "Scenario 02: Weekend High Occupancy Pattern",
-        "title_ar": "السيناريو 02: استهلاك مرتفع خلال عطلة نهاية الأسبوع",
+        "title_en": "Scenario 02: Weekend High Occupancy Pattern (True Outlier)",
+        "title_ar": "السيناريو 02: استهلاك مرتفع خلال عطلة نهاية الأسبوع (هدر شاذ)",
         "description_en": "Building operating at near-weekday load on Sunday afternoon when classes are suspended.",
         "description_ar": "تشغيل المبنى بحمل يقارب أيام الدراسة يوم الأحد ظهراً رغم توقف المحاضرات.",
     },
     {
         "scenario_id": "scenario_03",
-        "title_en": "Scenario 03: Sudden Historical Jump",
-        "title_ar": "السيناريو 03: ارتفاع مفاجئ مقارنة بالاستهلاك التاريخي",
-        "description_en": "Abrupt 48% jump above 30-day rolling baseline during standard afternoon hours.",
-        "description_ar": "ارتفاع مفاجئ بنسبة 48% فوق المتوسط التاريخي لآخر 30 يوماً خلال ساعات الظهيرة.",
+        "title_en": "Scenario 03: Sudden Historical Jump (True Outlier)",
+        "title_ar": "السيناريو 03: ارتفاع مفاجئ مقارنة بالاستهلاك التاريخي (هدر شاذ)",
+        "description_en": "Abrupt 48.5% jump above 30-day rolling baseline during standard afternoon hours.",
+        "description_ar": "ارتفاع مفاجئ بنسبة 48.5% فوق المتوسط التاريخي لآخر 30 يوماً خلال ساعات الظهيرة.",
+    },
+    {
+        "scenario_id": "scenario_04",
+        "title_en": "Scenario 04: Summer Heatwave & Exam Peak (No False Alarm)",
+        "title_ar": "السيناريو 04: ذروة الصيف والامتحانات (استهلاك مبرر بدون إنذار كاذب)",
+        "description_en": "High load (460 kWh) correctly identified as a justified seasonal peak via weather & peer data.",
+        "description_ar": "استهلاك مرتفع (460 كيلوواط/ساعة) تميّز النظام بذكاء أنه ذروة موسمية مبررة دون إصدار إنذار كاذب.",
     },
 ]
 
@@ -43,6 +50,7 @@ PRECOMPUTED_RESPONSES: dict[str, GreenOpsAnalysisResponse] = {
     "scenario_01": GreenOpsAnalysisResponse(
         scenario_id="scenario_01",
         from_cache=True,
+        anomaly_type="TRUE_OPERATIONAL_OUTLIER",
         ml_detection=MLAnomalyOutput(
             building_id="Rat_education_Denise",
             site_id="Rat",
@@ -114,12 +122,12 @@ PRECOMPUTED_RESPONSES: dict[str, GreenOpsAnalysisResponse] = {
             ],
         ),
         executive_summary_en=(
-            "Building Rat_education_Denise experienced an isolated 60.7% electricity surge (170 kWh excess) at 02:00 AM. "
-            "Mild weather (21.8°C) and normal peer building baselines confirm an internal operational waste pattern."
+            "TRUE OPERATIONAL OUTLIER: Building Rat_education_Denise experienced an isolated 60.7% electricity surge "
+            "(170 kWh excess) at 02:00 AM. Mild weather (21.8°C) and normal peer baselines confirm internal waste."
         ),
         executive_summary_ar=(
-            "شهد مبنى Rat_education_Denise ارتفاعاً معزولاً في استهلاك الكهرباء بنسبة 60.7% (هدر 170 كيلوواط/ساعة) الساعة 2:00 فجراً. "
-            "اعتدال الطقس (21.8°م) واستقرار استهلاك المباني المثيلة يؤكدان وجود هدر تشغيلي داخلي."
+            "هدر تشغيلي شاذ: شهد مبنى Rat_education_Denise ارتفاعاً معزولاً في استهلاك الكهرباء بنسبة 60.7% "
+            "(هدر 170 كيلوواط/ساعة) الساعة 2:00 فجراً. اعتدال الطقس واستقرار المباني المثيلة يؤكدان وجود هدر داخلي."
         ),
         recommendations=[
             ActionRecommendation(
@@ -150,6 +158,7 @@ PRECOMPUTED_RESPONSES: dict[str, GreenOpsAnalysisResponse] = {
     "scenario_02": GreenOpsAnalysisResponse(
         scenario_id="scenario_02",
         from_cache=True,
+        anomaly_type="TRUE_OPERATIONAL_OUTLIER",
         ml_detection=MLAnomalyOutput(
             building_id="Rat_education_Colin",
             site_id="Rat",
@@ -214,12 +223,12 @@ PRECOMPUTED_RESPONSES: dict[str, GreenOpsAnalysisResponse] = {
             ],
         ),
         executive_summary_en=(
-            "Building Rat_education_Colin operated at weekday capacity on a Sunday (+56.0% excess, 140 kWh), "
-            "indicating missing weekend BMS scheduling rules."
+            "TRUE OPERATIONAL OUTLIER: Building Rat_education_Colin operated at weekday capacity on a Sunday "
+            "(+56.0% excess, 140 kWh), indicating missing weekend BMS scheduling rules."
         ),
         executive_summary_ar=(
-            "عمل مبنى Rat_education_Colin بطاقة أيام الدراسة الكاملة يوم الأحد (زيادة +56.0% بمقدار 140 كيلوواط/ساعة)، "
-            "مما يشير لغياب قواعد جدولة العطلات في نظام إدارة المبنى."
+            "هدر تشغيلي شاذ: عمل مبنى Rat_education_Colin بطاقة أيام الدراسة الكاملة يوم الأحد "
+            "(زيادة +56.0% بمقدار 140 كيلوواط/ساعة)، مما يشير لغياب قواعد جدولة العطلات في نظام إدارة المبنى."
         ),
         recommendations=[
             ActionRecommendation(
@@ -243,6 +252,7 @@ PRECOMPUTED_RESPONSES: dict[str, GreenOpsAnalysisResponse] = {
     "scenario_03": GreenOpsAnalysisResponse(
         scenario_id="scenario_03",
         from_cache=True,
+        anomaly_type="TRUE_OPERATIONAL_OUTLIER",
         ml_detection=MLAnomalyOutput(
             building_id="Rat_education_Eileen",
             site_id="Rat",
@@ -307,12 +317,12 @@ PRECOMPUTED_RESPONSES: dict[str, GreenOpsAnalysisResponse] = {
             ],
         ),
         executive_summary_en=(
-            "Building Rat_education_Eileen recorded a +48.5% afternoon surge (160 kWh excess), outpacing peer "
-            "weather-driven increases by 36.5%."
+            "TRUE OPERATIONAL OUTLIER: Building Rat_education_Eileen recorded a +48.5% afternoon surge (160 kWh excess), "
+            "outpacing peer weather-driven increases by 36.5%."
         ),
         executive_summary_ar=(
-            "سجل مبنى Rat_education_Eileen قفزة ظهيرة بنسبة +48.5% (هدر 160 كيلوواط/ساعة)، متجاوزاً زيادة المباني "
-            "المثيلة الناتجة عن الطقس بنسبة 36.5%."
+            "هدر تشغيلي شاذ: سجل مبنى Rat_education_Eileen قفزة ظهيرة بنسبة +48.5% (هدر 160 كيلوواط/ساعة)، "
+            "متجاوزاً زيادة المباني المثيلة الناتجة عن الطقس بنسبة 36.5%."
         ),
         recommendations=[
             ActionRecommendation(
@@ -331,6 +341,98 @@ PRECOMPUTED_RESPONSES: dict[str, GreenOpsAnalysisResponse] = {
             potential_energy_savings_kwh=32.0,
             potential_cost_savings=4.80,
             potential_co2_reduction_kg=13.44,
+        ),
+    ),
+    "scenario_04": GreenOpsAnalysisResponse(
+        scenario_id="scenario_04",
+        from_cache=True,
+        anomaly_type="SEASONAL_PEAK",
+        ml_detection=MLAnomalyOutput(
+            building_id="Rat_education_Denise",
+            site_id="Rat",
+            sub_primaryspaceusage="College Laboratory",
+            sqm=4500.0,
+            timestamp="2017-07-20 14:00:00",
+            actual_kwh=460.0,
+            expected_kwh=445.0,
+            excess_kwh=15.0,
+            deviation_percentage=3.4,
+            severity="Low",
+        ),
+        investigation_steps=[
+            InvestigationStep(
+                step_number=1,
+                step_name="Seasonal Baseline Evaluated",
+                tool_used="ml_anomaly_detector",
+                summary_en="High absolute load (460.0 kWh) aligns closely with season-adjusted expectation (445.0 kWh, +3.4%).",
+                summary_ar="الاستهلاك المرتفع (460.0 كيلوواط/ساعة) يتطابق مع التوقع المعدل موسمياً (445.0، انحراف +3.4%).",
+            ),
+            InvestigationStep(
+                step_number=2,
+                step_name="Weather Conditions Analyzed",
+                tool_used="get_weather_context",
+                summary_en="Outdoor temperature reached 38.5°C (peak summer cooling load), explaining elevated HVAC draw.",
+                summary_ar="وصلت درجة الحرارة الخارجية إلى 38.5 درجة مئوية، مما يفسر ارتفاع سحب التكييف الطبيعي.",
+            ),
+            InvestigationStep(
+                step_number=3,
+                step_name="Peer Building Benchmarking",
+                tool_used="compare_peer_buildings",
+                summary_en="All peer campus buildings showed a synchronized seasonal rise (+4.1% avg), confirming campus-wide demand.",
+                summary_ar="أظهرت جميع المباني المثيلة في الحرم ارتفاعاً موسمياً متزامناً (+4.1%)، مما يؤكد طبيعية الحمل.",
+            ),
+        ],
+        peer_benchmark=PeerBenchmarkResult(
+            site_id="Rat",
+            building_type="College Laboratory",
+            compared_buildings_count=2,
+            target_deviation_pct=3.4,
+            peers_avg_deviation_pct=4.1,
+            evidence_strength="LOW",
+            summary_en="No isolated anomaly: target building (+3.4%) tracked peer buildings (+4.1%) during peak summer heat.",
+            summary_ar="لا يوجد شذوذ معزول: المبنى (+3.4%) تحرك بنفس معدل المباني المثيلة (+4.1%) أثناء ذروة الصيف.",
+        ),
+        evidence=EvidenceReport(
+            confirmed_findings_en=[
+                "High electricity demand (460.0 kWh) is fully explained by extreme outdoor temperature (38.5°C) and active academic schedule.",
+                "Peer laboratories exhibited identical consumption trends, ruling out an isolated equipment fault.",
+            ],
+            confirmed_findings_ar=[
+                "ارتفاع الاستهلاك (460.0 كيلوواط/ساعة) مبرر بالكامل بارتفاع الحرارة الخارجية (38.5°م) والنشاط الدراسي.",
+                "المعامل المثيلة أظهرت نفس الاتجاه، مما ينفي وجود عطل أو هدر معزول داخل المبنى.",
+            ],
+            possible_explanations_en=[
+                "Normal peak cooling demand during summer heatwave and exam period occupancy.",
+            ],
+            possible_explanations_ar=[
+                "طلب تبريد طبيعي مرتفع خلال موجة الحر الصيفية وكثافة الإشغال في فترة الامتحانات.",
+            ],
+        ),
+        executive_summary_en=(
+            "JUSTIFIED SEASONAL PEAK (NO FALSE ALARM): Although consumption reached 460.0 kWh, weather context (38.5°C) "
+            "and peer benchmarking (+4.1%) confirm normal seasonal operation rather than energy waste."
+        ),
+        executive_summary_ar=(
+            "ذروة موسمية مبررة (بدون إنذار كاذب): رغم وصول الاستهلاك إلى 460.0 كيلوواط/ساعة، تؤكد بيانات الطقس (38.5°م) "
+            "والمباني المثيلة (+4.1%) أن الاستهلاك طبيعي ومبرر موسمياً وليس هدراً."
+        ),
+        recommendations=[
+            ActionRecommendation(
+                priority=1,
+                action_en="No corrective maintenance required; continue standard peak-load monitoring.",
+                action_ar="لا حاجة لأي إجراء صيانة تصحيحي؛ الاستمرار في المراقبة القياسية لأحمال الذروة.",
+                expected_impact_en="Prevents unnecessary technician dispatch and eliminates false-positive alerts.",
+                expected_impact_ar="يمنع إرسال فرق الصيانة دون داعٍ ويقضي على الإنذارات الكاذبة.",
+            ),
+        ],
+        simulator_params=ImpactSimulatorParams(
+            excess_kwh=0.0,
+            tariff_rate=0.15,
+            co2_factor=0.42,
+            default_reduction_rate=0.20,
+            potential_energy_savings_kwh=0.0,
+            potential_cost_savings=0.0,
+            potential_co2_reduction_kg=0.0,
         ),
     ),
 }

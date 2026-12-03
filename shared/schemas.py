@@ -91,6 +91,10 @@ class AnalysisRequest(BaseModel):
 class GreenOpsAnalysisResponse(BaseModel):
     scenario_id: str
     from_cache: bool = False
+    anomaly_type: Literal["TRUE_OPERATIONAL_OUTLIER", "SEASONAL_PEAK"] = Field(
+        default="TRUE_OPERATIONAL_OUTLIER",
+        description="Distinguishes true operational waste from justified seasonal/exam peaks",
+    )
     ml_detection: MLAnomalyOutput
     investigation_steps: List[InvestigationStep]
     peer_benchmark: PeerBenchmarkResult
