@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Dict
 
 from fastapi import FastAPI, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -33,6 +34,12 @@ from shared.schemas import (
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("greenops_backend")
+
+# حدود تشغيلية استرشادية لمسار الـ Fallback الحتمي (موثقة للعرض والـ Proposal)
+HEURISTIC_EXTREME_HEAT_C = 33.0
+HEURISTIC_EXTREME_COLD_C = 5.0
+HEURISTIC_PEER_TOLERANCE_PCT = 12.0
+HEURISTIC_MINOR_DEVIATION_PCT = 15.0
 
 app = FastAPI(
     title="GreenOps AI — Backend API",
@@ -95,10 +102,13 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
     peers_avg = peers.get("peers_avg_deviation_pct", 0.0)
     target_dev = ml_data.deviation_percentage
 
-    # قواعد حتمية لتصنيف الحالة (ذروة موسمية مبررة vs هدر تشغيلي شاذ)
-    is_extreme_weather = (temp is not None) and (temp >= 33.0 or temp <= 5.0)
-    peers_aligned = (peers_count >= 1) and (abs(target_dev - peers_avg) <= 12.0)
-    is_seasonal = (is_extreme_weather and peers_aligned) or (peers_aligned and target_dev < 15.0)
+    is_extreme_weather = (temp is not None) and (
+        temp >= HEURISTIC_EXTREME_HEAT_C or temp <= HEURISTIC_EXTREME_COLD_C
+    )
+    peers_aligned = (peers_count >= 1) and (abs(target_dev - peers_avg) <= HEURISTIC_PEER_TOLERANCE_PCT)
+    is_seasonal = (is_extreme_weather and peers_aligned) or (
+        peers_aligned and target_dev < HEURISTIC_MINOR_DEVIATION_PCT
+    )
 
     anomaly_type = "SEASONAL_PEAK" if is_seasonal else "TRUE_OPERATIONAL_OUTLIER"
 
@@ -247,7 +257,7 @@ async def analyze_anomaly(request: AnalysisRequest):
     نقطة الاتصال الرئيسية للتحليل:
     1. تتحقق من وجود مدخل واحد فقط (إما scenario_id أو ml_data).
     2. تعيد السيناريوهات الجاهزة أو النتائج المخزنة في الـ Cache (بناءً على كامل Payload الطلب).
-    3. تدعم تشغيل LangGraph سواء كان Sync أو Async مع مسار Fallback حتمي.
+    3. تدعم تشغيل LangGraph سواء كان Sync (داخل Threadpool) أو Async مع مسار Fallback حتمي.
     """
     if bool(request.scenario_id) == bool(request.ml_data):
         raise HTTPException(
@@ -263,7 +273,6 @@ async def analyze_anomaly(request: AnalysisRequest):
     if request.ml_data is None:
         raise HTTPException(status_code=400, detail="ml_data is required.")
 
-    # مفتاح Cache يعتمد على كامل بيانات الطلب لتجنب تضارب القيم لنفس التوقيت
     payload_hash = hashlib.sha256(request.ml_data.model_dump_json().encode("utf-8")).hexdigest()[:16]
     cache_key = f"{request.ml_data.building_id}_{payload_hash}"
 
@@ -275,9 +284,12 @@ async def analyze_anomaly(request: AnalysisRequest):
     try:
         from agentic_system.workflow import run_greenops_pipeline
 
-        raw_result = run_greenops_pipeline(request.ml_data)
-        if inspect.isawaitable(raw_result):
-            raw_result = await raw_result
+        if inspect.iscoroutinefunction(run_greenops_pipeline):
+            raw_result = await run_greenops_pipeline(request.ml_data)
+        else:
+            raw_result = await run_in_threadpool(run_greenops_pipeline, request.ml_data)
+            if inspect.isawaitable(raw_result):
+                raw_result = await raw_result
 
         result = (
             raw_result
