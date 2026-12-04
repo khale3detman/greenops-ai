@@ -1,8 +1,12 @@
+import hashlib
+import inspect
+import logging
 import sys
 from pathlib import Path
 from typing import Dict
 
 from fastapi import FastAPI, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -28,13 +32,21 @@ from shared.schemas import (
     PeerBenchmarkResult,
 )
 
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("greenops_backend")
+
+# حدود تشغيلية استرشادية لمسار الـ Fallback الحتمي (موثقة للعرض والـ Proposal)
+HEURISTIC_EXTREME_HEAT_C = 33.0
+HEURISTIC_EXTREME_COLD_C = 5.0
+HEURISTIC_PEER_TOLERANCE_PCT = 12.0
+HEURISTIC_MINOR_DEVIATION_PCT = 15.0
+
 app = FastAPI(
     title="GreenOps AI — Backend API",
     description="Evidence-Based Autonomous Building Intelligence Backend",
     version="1.0.0",
 )
 
-# تفعيل CORS للسماح لواجهة Streamlit بالاتصال بالسيرفر
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -43,7 +55,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# ذاكرة مؤقتة سريعة (In-Memory Cache) لتجنب تكرار استهلاك API Tokens
 ANALYSIS_CACHE: Dict[str, GreenOpsAnalysisResponse] = {}
 
 
@@ -60,7 +71,7 @@ def health_check():
 
 @app.get("/scenarios")
 def list_scenarios():
-    """إرجاع قائمة السيناريوهات الثلاثة الجاهزة للمحكمين."""
+    """إرجاع قائمة السيناريوهات الأربعة الجاهزة للمحكمين."""
     return {"scenarios": SCENARIOS_CATALOG}
 
 
@@ -75,8 +86,8 @@ def building_timeseries(building_id: str):
 
 def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalysisResponse:
     """
-    تحليل احتياطي يعتمد على أدوات SQLite الحقيقية في حال عدم ربط الـ LLM بعد
-    أو حدوث Rate Limit من مزود الذكاء الاصطناعي.
+    تحليل احتياطي حتمي يعتمد على قواعد الطقس والمباني المثيلة في SQLite
+    للتمييز بين الهدر التشغيلي والذروة الموسمية عند غياب أو تعطل الـ LLM.
     """
     profile = get_building_profile(ml_data.building_id)
     history = get_meter_history(ml_data.building_id, ml_data.timestamp, limit=6)
@@ -87,13 +98,27 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
     temp_str_en = f"{temp}°C" if temp is not None else "unavailable"
     temp_str_ar = f"{temp}°م" if temp is not None else "غير متوفرة"
 
+    peers_count = peers.get("compared_buildings_count", 0)
+    peers_avg = peers.get("peers_avg_deviation_pct", 0.0)
+    target_dev = ml_data.deviation_percentage
+
+    is_extreme_weather = (temp is not None) and (
+        temp >= HEURISTIC_EXTREME_HEAT_C or temp <= HEURISTIC_EXTREME_COLD_C
+    )
+    peers_aligned = (peers_count >= 1) and (abs(target_dev - peers_avg) <= HEURISTIC_PEER_TOLERANCE_PCT)
+    is_seasonal = (is_extreme_weather and peers_aligned) or (
+        peers_aligned and target_dev < HEURISTIC_MINOR_DEVIATION_PCT
+    )
+
+    anomaly_type = "SEASONAL_PEAK" if is_seasonal else "TRUE_OPERATIONAL_OUTLIER"
+
     steps = [
         InvestigationStep(
             step_number=1,
-            step_name="Anomaly Detected",
+            step_name="Anomaly Evaluated",
             tool_used="ml_anomaly_detector",
-            summary_en=f"Detected {ml_data.actual_kwh} kWh vs {ml_data.expected_kwh} kWh expected (+{ml_data.deviation_percentage}%).",
-            summary_ar=f"تم رصد استهلاك {ml_data.actual_kwh} كيلوواط/ساعة مقابل {ml_data.expected_kwh} متوقع (+{ml_data.deviation_percentage}%).",
+            summary_en=f"Recorded {ml_data.actual_kwh} kWh vs {ml_data.expected_kwh} kWh expected (+{target_dev}%).",
+            summary_ar=f"تم تسجيل استهلاك {ml_data.actual_kwh} كيلوواط/ساعة مقابل {ml_data.expected_kwh} متوقع (+{target_dev}%).",
         ),
         InvestigationStep(
             step_number=2,
@@ -113,41 +138,73 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
             step_number=4,
             step_name="Peer Building Benchmarking",
             tool_used="compare_peer_buildings",
-            summary_en=f"Compared against {peers.get('compared_buildings_count', 0)} peer buildings (Evidence: {peers.get('evidence_strength', 'LOW')}).",
-            summary_ar=f"تمت المقارنة مع {peers.get('compared_buildings_count', 0)} مبانٍ مثيلة (قوة الدليل: {peers.get('evidence_strength', 'LOW')}).",
+            summary_en=f"Compared against {peers_count} peer buildings (avg peer deviation: {peers_avg}%, Evidence: {peers.get('evidence_strength', 'LOW')}).",
+            summary_ar=f"تمت المقارنة مع {peers_count} مبانٍ مثيلة (متوسط انحراف المثائل: {peers_avg}%، قوة الدليل: {peers.get('evidence_strength', 'LOW')}).",
         ),
     ]
 
     peer_result = PeerBenchmarkResult(
         site_id=ml_data.site_id,
         building_type=ml_data.sub_primaryspaceusage,
-        compared_buildings_count=peers.get("compared_buildings_count", 0),
-        target_deviation_pct=ml_data.deviation_percentage,
-        peers_avg_deviation_pct=peers.get("peers_avg_deviation_pct", 0.0),
+        compared_buildings_count=peers_count,
+        target_deviation_pct=target_dev,
+        peers_avg_deviation_pct=peers_avg,
         evidence_strength=peers.get("evidence_strength", "LOW"),
-        summary_en=f"Target deviation is {ml_data.deviation_percentage}% vs {peers.get('peers_avg_deviation_pct', 0.0)}% for peer buildings.",
-        summary_ar=f"انحراف المبنى المستهدف {ml_data.deviation_percentage}% مقابل {peers.get('peers_avg_deviation_pct', 0.0)}% للمباني المثيلة.",
+        summary_en=f"Target deviation is {target_dev}% vs {peers_avg}% average across {peers_count} peer buildings.",
+        summary_ar=f"انحراف المبنى المستهدف {target_dev}% مقابل متوسط {peers_avg}% لـ {peers_count} مبانٍ مثيلة.",
     )
 
     tariff = 0.15
     co2 = 0.42
     default_rate = 0.20
-    saved_kwh = round(ml_data.excess_kwh * default_rate, 2)
 
-    return GreenOpsAnalysisResponse(
-        scenario_id=f"custom_{ml_data.building_id}_{ml_data.timestamp}",
-        from_cache=False,
-        ml_detection=ml_data,
-        investigation_steps=steps,
-        peer_benchmark=peer_result,
-        evidence=EvidenceReport(
+    if is_seasonal:
+        evidence = EvidenceReport(
             confirmed_findings_en=[
-                f"Actual consumption exceeded baseline by {ml_data.excess_kwh} kWh (+{ml_data.deviation_percentage}%).",
-                f"Building space type confirmed as {profile.get('sub_primaryspaceusage', ml_data.sub_primaryspaceusage)}.",
+                f"Consumption ({ml_data.actual_kwh} kWh) tracked peer building trends ({peers_avg}% avg deviation).",
+                f"Weather conditions ({temp_str_en}) and campus-wide load explain the elevated demand.",
             ],
             confirmed_findings_ar=[
-                f"تجاوز الاستهلاك الفعلي المعدل الطبيعي بمقدار {ml_data.excess_kwh} كيلوواط/ساعة (+{ml_data.deviation_percentage}%).",
-                f"تصنيف المبنى المؤكد هو {profile.get('sub_primaryspaceusage', ml_data.sub_primaryspaceusage)}.",
+                f"استهلاك المبنى ({ml_data.actual_kwh} كيلوواط/ساعة) متوافق مع اتجاه المباني المثيلة (متوسط انحراف {peers_avg}%).",
+                f"ظروف الطقس ({temp_str_ar}) والحمل العام للحرم الجامعي يفسران ارتفاع الطلب.",
+            ],
+            possible_explanations_en=[
+                "Normal seasonal cooling or heating demand shared across similar campus buildings.",
+            ],
+            possible_explanations_ar=[
+                "طلب تبريد أو تدفئة موسمي طبيعي مشترك بين المباني المثيلة في الحرم.",
+            ],
+        )
+        summary_en = f"JUSTIFIED SEASONAL PEAK: {ml_data.building_id} aligns with weather ({temp_str_en}) and peer baselines; no false alarm triggered."
+        summary_ar = f"ذروة موسمية مبررة: استهلاك مبنى {ml_data.building_id} متوافق مع الطقس ({temp_str_ar}) والمباني المثيلة دون إنذار كاذب."
+        recommendations = [
+            ActionRecommendation(
+                priority=1,
+                action_en="No corrective intervention needed; maintain standard seasonal monitoring.",
+                action_ar="لا حاجة لأي إجراء تصحيحي؛ الاستمرار في المراقبة الموسمية القياسية.",
+                expected_impact_en="Eliminates false-positive maintenance alerts.",
+                expected_impact_ar="يمنع الإنذارات الكاذبة وتدخلات الصيانة غير الضرورية.",
+            )
+        ]
+        sim_params = ImpactSimulatorParams(
+            excess_kwh=0.0,
+            tariff_rate=tariff,
+            co2_factor=co2,
+            default_reduction_rate=default_rate,
+            potential_energy_savings_kwh=0.0,
+            potential_cost_savings=0.0,
+            potential_co2_reduction_kg=0.0,
+        )
+    else:
+        saved_kwh = round(ml_data.excess_kwh * default_rate, 2)
+        evidence = EvidenceReport(
+            confirmed_findings_en=[
+                f"Actual consumption exceeded baseline by {ml_data.excess_kwh} kWh (+{target_dev}%).",
+                f"Building space type confirmed as {profile.get('sub_primaryspaceusage', ml_data.sub_primaryspaceusage)} with peers at {peers_avg}% deviation.",
+            ],
+            confirmed_findings_ar=[
+                f"تجاوز الاستهلاك الفعلي المعدل الطبيعي بمقدار {ml_data.excess_kwh} كيلوواط/ساعة (+{target_dev}%).",
+                f"تصنيف المبنى المؤكد هو {profile.get('sub_primaryspaceusage', ml_data.sub_primaryspaceusage)} بينما سجل المثائل انحراف {peers_avg}%.",
             ],
             possible_explanations_en=[
                 "Unscheduled HVAC or equipment operation outside normal occupancy patterns.",
@@ -157,10 +214,10 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
                 "تشغيل غير مجدول لأنظمة التكييف أو المعدات خارج أوقات الإشغال المعتادة.",
                 "انحراف في إعدادات التحكم الحراري يتطلب فحص فريق الصيانة.",
             ],
-        ),
-        executive_summary_en=f"Anomaly detected in {ml_data.building_id} with {ml_data.excess_kwh} kWh excess usage.",
-        executive_summary_ar=f"تم اكتشاف استهلاك غير طبيعي في مبنى {ml_data.building_id} بزيادة قدرها {ml_data.excess_kwh} كيلوواط/ساعة.",
-        recommendations=[
+        )
+        summary_en = f"TRUE OPERATIONAL OUTLIER: Isolated {ml_data.excess_kwh} kWh excess (+{target_dev}%) detected in {ml_data.building_id}."
+        summary_ar = f"هدر تشغيلي شاذ: تم رصد زيادة معزولة بمقدار {ml_data.excess_kwh} كيلوواط/ساعة (+{target_dev}%) في مبنى {ml_data.building_id}."
+        recommendations = [
             ActionRecommendation(
                 priority=1,
                 action_en="Inspect HVAC schedules and active equipment loads during the flagged window.",
@@ -168,8 +225,8 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
                 expected_impact_en=f"Targeting 20% reduction saves {saved_kwh} kWh per occurrence.",
                 expected_impact_ar=f"استهداف خفض 20% يوفر {saved_kwh} كيلوواط/ساعة في كل مرة.",
             )
-        ],
-        simulator_params=ImpactSimulatorParams(
+        ]
+        sim_params = ImpactSimulatorParams(
             excess_kwh=ml_data.excess_kwh,
             tariff_rate=tariff,
             co2_factor=co2,
@@ -177,39 +234,74 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
             potential_energy_savings_kwh=saved_kwh,
             potential_cost_savings=round(saved_kwh * tariff, 2),
             potential_co2_reduction_kg=round(saved_kwh * co2, 2),
-        ),
+        )
+
+    return GreenOpsAnalysisResponse(
+        scenario_id=f"custom_{ml_data.building_id}_{ml_data.timestamp}",
+        from_cache=False,
+        anomaly_type=anomaly_type,
+        ml_detection=ml_data,
+        investigation_steps=steps,
+        peer_benchmark=peer_result,
+        evidence=evidence,
+        executive_summary_en=summary_en,
+        executive_summary_ar=summary_ar,
+        recommendations=recommendations,
+        simulator_params=sim_params,
     )
 
 
 @app.post("/analyze", response_model=GreenOpsAnalysisResponse)
-def analyze_anomaly(request: AnalysisRequest):
+async def analyze_anomaly(request: AnalysisRequest):
     """
     نقطة الاتصال الرئيسية للتحليل:
-    1. إذا تم طلب سيناريو جاهز، يرجع فوراً.
-    2. إذا تم إرسال بيانات ML جديدة، يفحص الـ In-Memory Cache أولاً.
-    3. يشغّل مسار التحقيق (ويرتبط لاحقاً بدالة LangGraph من agentic_system).
+    1. تتحقق من وجود مدخل واحد فقط (إما scenario_id أو ml_data).
+    2. تعيد السيناريوهات الجاهزة أو النتائج المخزنة في الـ Cache (بناءً على كامل Payload الطلب).
+    3. تدعم تشغيل LangGraph سواء كان Sync (داخل Threadpool) أو Async مع مسار Fallback حتمي.
     """
-    # 1. التحقق من السيناريوهات الجاهزة
+    if bool(request.scenario_id) == bool(request.ml_data):
+        raise HTTPException(
+            status_code=400,
+            detail="Provide exactly one of 'scenario_id' or 'ml_data' (not both and not neither).",
+        )
+
     if request.scenario_id:
         if request.scenario_id in PRECOMPUTED_RESPONSES:
             return PRECOMPUTED_RESPONSES[request.scenario_id]
         raise HTTPException(status_code=404, detail=f"Unknown scenario_id: {request.scenario_id}")
 
-    # 2. التحقق من وجود بيانات ML مرسلة
-    if not request.ml_data:
-        raise HTTPException(status_code=400, detail="Provide either 'scenario_id' or 'ml_data'.")
+    if request.ml_data is None:
+        raise HTTPException(status_code=400, detail="ml_data is required.")
 
-    cache_key = f"{request.ml_data.building_id}_{request.ml_data.timestamp}"
+    payload_hash = hashlib.sha256(request.ml_data.model_dump_json().encode("utf-8")).hexdigest()[:16]
+    cache_key = f"{request.ml_data.building_id}_{payload_hash}"
 
-    # 3. التحقق من الـ In-Memory Cache
     if request.use_cache and cache_key in ANALYSIS_CACHE:
         cached_item = ANALYSIS_CACHE[cache_key].model_copy()
         cached_item.from_cache = True
         return cached_item
 
-    # 4. تشغيل التحليل (هنا زميلك بتاع Agents هيربط دالة run_greenops_pipeline لاحقاً)
-    result = _build_dynamic_fallback_analysis(request.ml_data)
+    try:
+        from agentic_system.workflow import run_greenops_pipeline
 
-    # تخزين النتيجة في الذاكرة المؤقتة
+        if inspect.iscoroutinefunction(run_greenops_pipeline):
+            raw_result = await run_greenops_pipeline(request.ml_data)
+        else:
+            raw_result = await run_in_threadpool(run_greenops_pipeline, request.ml_data)
+            if inspect.isawaitable(raw_result):
+                raw_result = await raw_result
+
+        result = (
+            raw_result
+            if isinstance(raw_result, GreenOpsAnalysisResponse)
+            else GreenOpsAnalysisResponse.model_validate(raw_result)
+        )
+    except ImportError:
+        logger.warning("agentic_system.workflow not integrated yet; using deterministic SQLite fallback.")
+        result = _build_dynamic_fallback_analysis(request.ml_data)
+    except Exception as exc:
+        logger.error(f"Agentic pipeline error ({exc}); using deterministic SQLite fallback.")
+        result = _build_dynamic_fallback_analysis(request.ml_data)
+
     ANALYSIS_CACHE[cache_key] = result
     return result
