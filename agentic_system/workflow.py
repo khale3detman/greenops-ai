@@ -1,7 +1,7 @@
 ﻿"""LangGraph orchestration for the GreenOps AI agentic pipeline."""
 
 from langgraph.graph import END, START, StateGraph
-
+from functools import lru_cache
 from shared.schemas import GreenOpsAnalysisResponse, MLAnomalyOutput
 
 from agentic_system.state import GreenOpsState
@@ -9,7 +9,7 @@ from agentic_system.investigation import investigation_node
 from agentic_system.analysis import analysis_node
 from agentic_system.reporting import reporting_node
 
-
+@lru_cache(maxsize=1)
 def build_greenops_graph():
     """Build and compile the complete GreenOps agent workflow."""
 
