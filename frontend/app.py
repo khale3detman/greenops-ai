@@ -2,7 +2,7 @@ import csv
 import io
 import os
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import plotly.graph_objects as go
 import requests
@@ -192,6 +192,11 @@ if result:
         st.warning(tr("Could not load the readings history.", "مقدرناش نحمّل القراءات السابقة."))
 
     stored_count = len(readings)
+    # الداتا الحقيقية فيها آلاف القراءات، فنعرض بس يومين قبل الشذوذ ويوم بعده
+    if len(readings) > 100:
+        center = datetime.fromisoformat(detection["timestamp"])
+        start, end = center - timedelta(hours=48), center + timedelta(hours=24)
+        readings = [r for r in readings if start <= datetime.fromisoformat(r["timestamp"]) <= end]
     # لو نقطة الشذوذ مش موجودة في القراءات، نضيفها من نتيجة التحليل
     if all(r["timestamp"] != detection["timestamp"] for r in readings):
         readings.append({key: detection[key] for key in ("timestamp", "actual_kwh", "expected_kwh")})
