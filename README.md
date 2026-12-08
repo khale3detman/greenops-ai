@@ -8,9 +8,9 @@ GreenOps AI eliminates false-positive energy alerts in smart buildings by combin
 
 ## Live Deployment Links
 
+- **Live Bilingual Dashboard (Streamlit):** https://greenops-ai.streamlit.app/
 - **Live Backend API (Railway):** https://greenops-ai-production.up.railway.app
 - **Interactive API Docs (Swagger):** https://greenops-ai-production.up.railway.app/docs
-- **Live Bilingual Dashboard (Streamlit):** *(Updating link upon frontend deployment)*
 
 ---
 
