@@ -28,7 +28,7 @@ SCENARIOS_CATALOG = [
         "title_en": "Scenario 02: Weekend High Occupancy Pattern (True Outlier)",
         "title_ar": "السيناريو 02: استهلاك مرتفع خلال عطلة نهاية الأسبوع (هدر شاذ)",
         "description_en": "Building operating at near-weekday load on Sunday afternoon compared to peer campus buildings.",
-        "description_ar": "تشغيل المبنى بحمل يقارب أيام الدراسة يوم الأحد ظهراً رغم توقف المحاضرات.",
+        "description_ar": "تشغيل المبنى بحمل يقارب أيام الدراسة يوم الأحد ظهراً مقارنة بالمباني المثيلة.",
     },
     {
         "scenario_id": "scenario_03",
@@ -40,7 +40,7 @@ SCENARIOS_CATALOG = [
     {
         "scenario_id": "scenario_04",
         "title_en": "Scenario 04: Summer Heatwave Peak (No False Alarm)",
-        "title_ar": "السيناريو 04: ذروة الصيف والامتحانات (استهلاك مبرر بدون إنذار كاذب)",
+        "title_ar": "السيناريو 04: ذروة موجة الحر الصيفية (استهلاك مبرر بدون إنذار كاذب)",
         "description_en": "High load (460 kWh) correctly identified as a justified seasonal peak via weather & peer data.",
         "description_ar": "استهلاك مرتفع (460 كيلوواط/ساعة) تميّز النظام بذكاء أنه ذروة موسمية مبررة دون إصدار إنذار كاذب.",
     },
@@ -308,7 +308,7 @@ PRECOMPUTED_RESPONSES: dict[str, GreenOpsAnalysisResponse] = {
                 "ارتفعت المباني المثيلة بنسبة 12.0% فقط، مما يؤكد وجود حمل زائد يتجاوز تأثير الطقس.",
             ],
             possible_explanations_en=[
-                "Simultaneous operation of high-draw equipment during peak tariff hours.",
+                "Simultaneous operation of high-draw equipment during peak afternoon hours.",
                 "Degraded cooling efficiency or blocked air intake filters increasing compressor runtime.",
             ],
             possible_explanations_ar=[
@@ -402,10 +402,10 @@ PRECOMPUTED_RESPONSES: dict[str, GreenOpsAnalysisResponse] = {
                 "المعامل المثيلة أظهرت نفس الاتجاه، مما ينفي وجود عطل أو هدر معزول داخل المبنى.",
             ],
             possible_explanations_en=[
-                "Normal peak cooling demand during summer heatwave and exam period occupancy.",
+                "Normal peak cooling demand during summer heatwave across peer campus buildings.",
             ],
             possible_explanations_ar=[
-                "طلب تبريد طبيعي مرتفع خلال موجة الحر الصيفية وكثافة الإشغال في فترة الامتحانات.",
+                "طلب تبريد طبيعي مرتفع خلال موجة الحر الصيفية بالتزامن مع المباني المثيلة.",
             ],
         ),
         executive_summary_en=(
