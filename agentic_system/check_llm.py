@@ -25,7 +25,7 @@ candidates = [os.getenv("GREENOPS_LLM_MODEL")] if os.getenv("GREENOPS_LLM_MODEL"
 for name in candidates:
     print(f"\n--- testing {name} ---")
     try:
-        llm = ChatGoogleGenerativeAI(model=name, temperature=0)
+        llm = ChatGoogleGenerativeAI(model=name)
         result = llm.with_structured_output(Ping).invoke(
             "Return a short friendly greeting in English and in Arabic."
         )

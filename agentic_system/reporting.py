@@ -38,14 +38,17 @@ If it is UNCERTAIN, decide conservatively from the facts, and state the uncertai
 missing evidence in possible_explanations.
 
 EVIDENCE RULES (critical)
-- evidence.confirmed_findings_*: ONLY statements directly supported by `verified_facts_*`. \
-Never put causes here.
+- evidence.confirmed_findings_*: these are replaced downstream by `verified_facts_*`, so just copy \
+the verified facts. Never put causes here.
 - evidence.possible_explanations_*: hypotheses and likely causes (for example an HVAC schedule override). \
 Phrase them with hedging ("may", "possible"). Never present them as proven.
 - Do not invent numbers, buildings, or measurements that are not in the input.
 - The *_en and *_ar lists must have the same length and the same meaning, item by item.
 
 OUTPUT
+- If verdict_hint is UNCERTAIN the schema still needs one of the two classes: pick the one best \
+supported by the facts, say clearly that the assessment is preliminary, name the missing evidence, \
+and make recommendation priority 1 "verify/collect the missing data".
 - Natural, professional Arabic (Modern Standard) and English.
 - executive_summary_* start with "TRUE OPERATIONAL OUTLIER:" or "JUSTIFIED SEASONAL PEAK:" \
 (and the Arabic equivalent).
@@ -84,6 +87,22 @@ def build_simulator(ml: MLAnomalyOutput, anomaly_type: str) -> ImpactSimulatorPa
         potential_co2_reduction_kg=round(saved * co2, 2))
 
 
+PRELIM_EN = "PRELIMINARY ASSESSMENT (incomplete evidence): "
+PRELIM_AR = "تقييم أولي (أدلة غير مكتملة): "
+CAVEAT_EN = ("This classification is preliminary: some evidence was unavailable "
+             "({missing}), so a different cause cannot be ruled out.")
+CAVEAT_AR = ("هذا التصنيف أولي: بعض الأدلة غير متاحة ({missing})، "
+             "لذلك لا يمكن استبعاد سبب آخر.")
+INCONCLUSIVE_EN = "This classification is preliminary: the available evidence is inconclusive."
+INCONCLUSIVE_AR = "هذا التصنيف أولي: الأدلة المتاحة غير حاسمة."
+_MISSING_LABELS = {
+    "weather": ("weather data", "بيانات الطقس"),
+    "peers": ("peer-building data", "بيانات المباني المثيلة"),
+    "meter_history": ("meter history", "السجل التاريخي للقراءات"),
+    "timestamp_unparseable": ("a readable timestamp", "توقيت قابل للقراءة"),
+}
+
+
 def _align(en: List[str], ar: List[str]) -> Tuple[List[str], List[str]]:
     n = min(len(en), len(ar))      # keep only items that exist in both languages
     return en[:n], ar[:n]
@@ -93,10 +112,22 @@ def finalize(raw: GreenOpsAnalysisResponse, ml: MLAnomalyOutput, steps: List[Inv
              peer: PeerBenchmarkResult, a: EvidenceAnalysis) -> GreenOpsAnalysisResponse:
     """Overwrite factual fields, repair the evidence lists, and validate the final object."""
     ev = raw.evidence
-    c_en, c_ar = _align(ev.confirmed_findings_en, ev.confirmed_findings_ar)
+    # confirmed_findings come ONLY from verified facts; the LLM cannot add to them.
+    c_en, c_ar = list(a.facts_en), list(a.facts_ar)
     p_en, p_ar = _align(ev.possible_explanations_en, ev.possible_explanations_ar)
-    if not c_en:                                   # never return an empty confirmed section
-        c_en, c_ar = a.facts_en, a.facts_ar
+    summary_en, summary_ar = raw.executive_summary_en, raw.executive_summary_ar
+    if a.verdict_hint == "UNCERTAIN":              # never present an incomplete case as a firm verdict
+        if a.missing_evidence:
+            labels = [_MISSING_LABELS.get(m, (m, m)) for m in a.missing_evidence]
+            p_en.insert(0, CAVEAT_EN.format(missing=", ".join(l[0] for l in labels)))
+            p_ar.insert(0, CAVEAT_AR.format(missing="، ".join(l[1] for l in labels)))
+        else:
+            p_en.insert(0, INCONCLUSIVE_EN)
+            p_ar.insert(0, INCONCLUSIVE_AR)
+        if not summary_en.startswith(PRELIM_EN):
+            summary_en = PRELIM_EN + summary_en
+        if not summary_ar.startswith(PRELIM_AR):
+            summary_ar = PRELIM_AR + summary_ar
     recs: List[ActionRecommendation] = sorted(raw.recommendations, key=lambda r: r.priority)
 
     data = raw.model_dump()
@@ -110,6 +141,8 @@ def finalize(raw: GreenOpsAnalysisResponse, ml: MLAnomalyOutput, steps: List[Inv
             confirmed_findings_en=c_en, confirmed_findings_ar=c_ar,
             possible_explanations_en=p_en, possible_explanations_ar=p_ar).model_dump(),
         recommendations=[r.model_dump() for r in recs],
+        executive_summary_en=summary_en,
+        executive_summary_ar=summary_ar,
         simulator_params=build_simulator(ml, raw.anomaly_type).model_dump(),
     )
     return GreenOpsAnalysisResponse.model_validate(data)
