@@ -1,4 +1,7 @@
+import csv
+import io
 import os
+import threading
 from datetime import datetime
 
 import plotly.graph_objects as go
@@ -31,6 +34,19 @@ if lang == "ar":
     )
 
 
+# تصحية السيرفر: طلب /health في الخلفية مرة واحدة أول ما الصفحة تفتح
+def wake_server():
+    try:
+        requests.get(f"{API_URL}/health", timeout=90)
+    except requests.RequestException:
+        pass  # لو فشل، الرسالة هتظهر تحت وإحنا بنجيب السيناريوهات
+
+
+if "woke_server" not in st.session_state:
+    st.session_state["woke_server"] = True
+    threading.Thread(target=wake_server, daemon=True).start()
+
+
 # 5) دوال الكلام مع الـ backend
 def get_scenarios():
     response = requests.get(f"{API_URL}/scenarios", timeout=90)
@@ -38,16 +54,27 @@ def get_scenarios():
     return response.json()["scenarios"]
 
 
-def analyze(scenario_id):
-    response = requests.post(
-        f"{API_URL}/analyze", json={"scenario_id": scenario_id}, timeout=90
-    )
+def analyze(payload):
+    response = requests.post(f"{API_URL}/analyze", json=payload, timeout=120)
     response.raise_for_status()
     return response.json()
 
 
+def run_analysis(payload):
+    """يشغّل التحليل ويحفظ النتيجة عشان متتمسحش لما اللغة تتغير."""
+    st.session_state.pop("result", None)
+    try:
+        with st.spinner(tr("Analyzing...", "جاري التحليل...")):
+            st.session_state["result"] = analyze(payload)
+    except requests.RequestException:
+        st.error(tr("Analysis failed. Check the data and try again.",
+                    "التحليل فشل. راجع البيانات وجرّب تاني."))
+
+
 def get_timeseries(building_id):
     response = requests.get(f"{API_URL}/buildings/{building_id}/timeseries", timeout=90)
+    if response.status_code == 404:  # مبنى جديد ملوش قراءات متخزنة
+        return []
     response.raise_for_status()
     return response.json()["readings"]
 
@@ -55,6 +82,37 @@ def get_timeseries(building_id):
 def short_time(timestamp):
     """يحول 2017-07-15 02:00:00 إلى 15/07 02:00"""
     return datetime.fromisoformat(timestamp).strftime("%d/%m %H:%M")
+
+
+# أعمدة ملف CSV (نفس حقول MLAnomalyOutput في shared/schemas.py)
+TEXT_COLUMNS = ["building_id", "site_id", "sub_primaryspaceusage", "timestamp", "severity"]
+NUMBER_COLUMNS = ["sqm", "actual_kwh", "expected_kwh", "excess_kwh", "deviation_percentage"]
+SAMPLE_CSV = (
+    "building_id,site_id,sub_primaryspaceusage,sqm,timestamp,actual_kwh,"
+    "expected_kwh,excess_kwh,deviation_percentage,severity\n"
+    "Rat_education_Denise,Rat,College Laboratory,4500,2017-07-15 02:00:00,450,280,170,60.7,High\n"
+)
+
+
+def read_csv_rows(file):
+    """يقرا الملف ويرجع الصفوف، أو يرمي ValueError لو فيه مشكلة."""
+    reader = csv.DictReader(io.StringIO(file.getvalue().decode("utf-8-sig")))
+    missing = set(TEXT_COLUMNS + NUMBER_COLUMNS) - set(reader.fieldnames or [])
+    if missing:
+        raise ValueError(", ".join(sorted(missing)))
+    rows = []
+    for line, row in enumerate(reader, start=2):
+        try:
+            item = {name: row[name].strip() for name in TEXT_COLUMNS}
+            item.update({name: float(row[name]) for name in NUMBER_COLUMNS})
+            datetime.fromisoformat(item["timestamp"])
+            item["severity"] = item["severity"].capitalize()
+        except (AttributeError, TypeError, ValueError):
+            raise ValueError(f"line {line}")
+        rows.append(item)
+    if not rows:
+        raise ValueError("empty file")
+    return rows
 
 
 # 6) العنوان
@@ -71,21 +129,39 @@ except requests.RequestException:
                 "مش قادر أوصل للسيرفر. اتأكد إن الـ backend شغال وبعدين اعمل Refresh."))
     st.stop()
 
-# 8) اعرض كل سيناريو في كارت
-st.subheader(tr("Choose a scenario", "اختار سيناريو"))
-columns = st.columns(2)
+# 8) تبويبين: سيناريوهات جاهزة، أو رفع ملف CSV
+scenarios_tab, upload_tab = st.tabs([tr("Ready scenarios", "سيناريوهات جاهزة"),
+                                     tr("Upload CSV", "رفع ملف CSV")])
 
-for index, scenario in enumerate(scenarios):
-    with columns[index % 2]:
-        with st.container(border=True):
-            st.markdown(f"**{scenario[f'title_{lang}']}**")
-            st.write(scenario[f"description_{lang}"])
-            if st.button(tr("Analyze", "حلّل"), key=scenario["scenario_id"]):
-                try:
-                    # بنحفظ النتيجة عشان متتمسحش لما اللغة تتغير
-                    st.session_state["result"] = analyze(scenario["scenario_id"])
-                except requests.RequestException:
-                    st.error(tr("Analysis failed, try again.", "التحليل فشل، جرّب تاني."))
+with scenarios_tab:
+    st.subheader(tr("Choose a scenario", "اختار سيناريو"))
+    columns = st.columns(2)
+    for index, scenario in enumerate(scenarios):
+        with columns[index % 2]:
+            with st.container(border=True):
+                st.markdown(f"**{scenario[f'title_{lang}']}**")
+                st.write(scenario[f"description_{lang}"])
+                if st.button(tr("Analyze", "حلّل"), key=scenario["scenario_id"]):
+                    run_analysis({"scenario_id": scenario["scenario_id"]})
+
+with upload_tab:
+    st.write(tr("Each row is one reading to investigate. Start from the sample file.",
+                "كل صف في الملف هو قراءة محتاجة تحقيق. ابدأ من الملف النموذجي."))
+    st.download_button(tr("Download sample file", "حمّل ملف نموذجي"), SAMPLE_CSV,
+                       file_name="greenops_sample.csv", mime="text/csv")
+    uploaded = st.file_uploader(tr("Choose a CSV file", "اختار ملف CSV"), type="csv")
+    if uploaded:
+        try:
+            rows = read_csv_rows(uploaded)
+        except ValueError as problem:
+            st.error(tr("Problem in the file: ", "فيه مشكلة في الملف: ") + str(problem))
+        else:
+            choice = st.selectbox(
+                tr("Choose a reading", "اختار القراءة"), range(len(rows)),
+                format_func=lambda i: f"{rows[i]['building_id']} | {rows[i]['timestamp']}",
+            )
+            if st.button(tr("Analyze this reading", "حلّل القراءة دي")):
+                run_analysis({"ml_data": rows[choice]})
 
 # 9) اعرض ملخص النتيجة
 result = st.session_state.get("result")
