@@ -117,7 +117,7 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
     peers_aligned = (peers_count >= 1) and (abs(target_dev - peers_avg) <= HEURISTIC_PEER_TOLERANCE_PCT)
 
     is_seasonal = (is_extreme_weather and peers_aligned) or (
-        peers_aligned and target_dev < HEURISTIC_MINOR_DEVIATION_PCT
+        (temp is not None) and peers_aligned and target_dev < HEURISTIC_MINOR_DEVIATION_PCT
     )
     is_confirmed_outlier = (
         (peers_count >= 1)
