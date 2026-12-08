@@ -183,8 +183,8 @@ PRECOMPUTED_RESPONSES: dict[str, GreenOpsAnalysisResponse] = {
                 step_number=2,
                 step_name="Calendar & Occupancy Check",
                 tool_used="get_building_profile",
-                summary_en="Timestamp falls on Sunday afternoon when standard academic schedules are inactive.",
-                summary_ar="التوقيت يوافق يوم الأحد ظهراً حيث تتوقف الجداول الدراسية المعتادة.",
+                summary_en="Timestamp falls on Sunday afternoon compared to peer campus buildings.",
+                summary_ar="التوقيت يوافق يوم الأحد ظهراً مقارنة بالمباني المثيلة في نفس الموقع.",
             ),
             InvestigationStep(
                 step_number=3,
@@ -312,7 +312,7 @@ PRECOMPUTED_RESPONSES: dict[str, GreenOpsAnalysisResponse] = {
                 "Degraded cooling efficiency or blocked air intake filters increasing compressor runtime.",
             ],
             possible_explanations_ar=[
-                "تشغيل متزامن لمعدات عالية الاستهلاك خلال ساعات ذروة التعريفة.",
+                "تشغيل متزامن لمعدات عالية الاستهلاك خلال ساعات ذروة الظهيرة.",
                 "انخفاض كفاءة التبريد أو انسداد فلاتر الهواء مما يطيل زمن عمل الضواغط.",
             ],
         ),
@@ -329,7 +329,7 @@ PRECOMPUTED_RESPONSES: dict[str, GreenOpsAnalysisResponse] = {
                 priority=1,
                 action_en="Stagger heavy equipment schedules outside 1:00 PM – 4:00 PM peak window.",
                 action_ar="إعادة جدولة المعدات الثقيلة خارج نافذة الذروة من 1:00 إلى 4:00 عصراً.",
-                expected_impact_en="Reduces peak demand charges and flattens afternoon load spikes.",
+                expected_impact_en="Reduces afternoon base load and flattens load spikes.",
                 expected_impact_ar="يقلل رسوم أحمال الذروة ويحد من القفزات المفاجئة في الاستهلاك.",
             ),
         ],
@@ -394,8 +394,8 @@ PRECOMPUTED_RESPONSES: dict[str, GreenOpsAnalysisResponse] = {
         ),
         evidence=EvidenceReport(
             confirmed_findings_en=[
-                "High electricity demand (460.0 kWh) is fully explained by extreme outdoor temperature (38.5°C) and active academic schedule.",
-                "Peer laboratories exhibited identical consumption trends, ruling out an isolated equipment fault.",
+                "High electricity demand (460.0 kWh) is fully explained by extreme outdoor temperature (38.5°C) and synchronized peer building load.",
+                "Peer laboratories exhibited identical consumption trends, consistent with a campus-wide weather response rather than an isolated anomaly.",
             ],
             confirmed_findings_ar=[
                 "ارتفاع الاستهلاك (460.0 كيلوواط/ساعة) مبرر بالكامل بارتفاع الحرارة الخارجية (38.5°م) والنشاط الدراسي.",

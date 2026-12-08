@@ -20,6 +20,10 @@ def load_metadata():
     meta = pd.read_csv(_find(C.METADATA_FILE))
     c = C.COL
     _check_cols(meta.columns, [c["building"], c["site"], c["usage"], c["subusage"], c["sqm"]], "metadata")
+    meta[c["usage"]] = meta[c["usage"]].astype("string").str.strip()
+    meta = meta[meta[c["usage"]] == C.PRIMARY_USAGE].copy()
+    if meta.empty:
+        raise ValueError(f"No '{C.PRIMARY_USAGE}' buildings found in BDG2 metadata.")
     return meta
 
 
@@ -60,8 +64,7 @@ def pick_target(cands):
     c = C.COL
     pool = cands[(cands[c["usage"]] == C.PRIMARY_USAGE) & (cands.completeness >= C.MIN_COMPLETENESS)]
     if pool.empty:
-        print(f"[warn] no buildings with usage '{C.PRIMARY_USAGE}' - using all buildings")
-        pool = cands[cands.completeness >= C.MIN_COMPLETENESS]
+        raise ValueError(f"No qualifying '{C.PRIMARY_USAGE}' buildings available.")
     pool = pool[pool.n_good_in_group >= 1 + C.N_PEERS] if (pool.n_good_in_group >= 1 + C.N_PEERS).any() else pool
     return pool.index[0]
 
