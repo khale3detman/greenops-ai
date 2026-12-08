@@ -9,14 +9,10 @@ Turns the raw tool output into verified FACTS and a rule-based verdict HINT.
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-
 from shared.schemas import MLAnomalyOutput, PeerBenchmarkResult
-
 from . import config
 from .state import GreenOpsState
-
 _WEEKDAYS_AR = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
-
 
 @dataclass
 class EvidenceAnalysis:
@@ -42,10 +38,8 @@ class EvidenceAnalysis:
         self.facts_en.append(en)
         self.facts_ar.append(ar)
 
-
 def _signed(value: float) -> str:
     return f"+{value}" if value >= 0 else f"{value}"
-
 
 def analyze_evidence(ml: MLAnomalyOutput, ev: Dict[str, Any]) -> EvidenceAnalysis:
     a = EvidenceAnalysis()
@@ -80,11 +74,16 @@ def analyze_evidence(ml: MLAnomalyOutput, ev: Dict[str, Any]) -> EvidenceAnalysi
                f"(تغيّر {_signed(a.jump_vs_prev_pct)}% حتى الساعة المرصودة).")
     else:
         a.missing_evidence.append("meter_history")
+        a.fact("No earlier meter readings were available for this building.",
+               "لا توجد قراءات سابقة متاحة لهذا المبنى.")
 
     # --- weather ---
     temp = ev.get("get_weather_context", {}).get("air_temperature")
     if temp is None:
         a.missing_evidence.append("weather")
+        a.fact("No weather record was available for this timestamp, so weather could neither be "
+               "confirmed nor ruled out as an explanation.",
+               "لا يوجد سجل طقس لهذا التوقيت، لذلك لا يمكن تأكيد الطقس كتفسير ولا استبعاده.")
     else:
         a.temperature_c = float(temp)
         a.extreme_weather = temp >= config.EXTREME_HEAT_C or temp <= config.EXTREME_COLD_C
@@ -97,6 +96,8 @@ def analyze_evidence(ml: MLAnomalyOutput, ev: Dict[str, Any]) -> EvidenceAnalysi
     peers = ev.get("compare_peer_buildings", {})
     if "error" in peers or peers.get("compared_buildings_count", 0) == 0:
         a.missing_evidence.append("peers")
+        a.fact("No comparable peer-building data was available at this timestamp.",
+               "لا توجد بيانات مبانٍ مثيلة قابلة للمقارنة في هذا التوقيت.")
     else:
         a.peers_count = peers["compared_buildings_count"]
         a.peers_avg_pct = peers["peers_avg_deviation_pct"]
@@ -115,14 +116,17 @@ def analyze_evidence(ml: MLAnomalyOutput, ev: Dict[str, Any]) -> EvidenceAnalysi
                f"مبانٍ مثيلة (متوسط {a.peers_avg_pct}%).")
 
     # --- rule-based verdict hint ---
+    # An operational outlier can only be claimed when weather is KNOWN to be non-extreme:
+    # missing weather data must never be read as "no seasonal explanation".
+    weather_known = a.temperature_c is not None
     if a.peers_aligned and (a.extreme_weather or ml.deviation_percentage < config.MINOR_DEVIATION_PCT):
         a.verdict_hint = "SEASONAL_PEAK"
-    elif a.peers_count and not a.peers_aligned and a.peer_gap_pct > 0 and not a.extreme_weather:
+    elif (weather_known and a.peers_count and not a.peers_aligned
+          and a.peer_gap_pct > 0 and not a.extreme_weather):
         a.verdict_hint = "TRUE_OPERATIONAL_OUTLIER"
     else:
         a.verdict_hint = "UNCERTAIN"
     return a
-
 
 def build_peer_benchmark(ml: MLAnomalyOutput, a: EvidenceAnalysis) -> PeerBenchmarkResult:
     """Build the PeerBenchmarkResult deterministically (the LLM never writes it)."""

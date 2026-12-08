@@ -1,21 +1,17 @@
 """The LLM is faked, so no API key and no quota are used."""
 import pytest
-
 from shared.schemas import (
     ActionRecommendation, EvidenceReport, GreenOpsAnalysisResponse,
     ImpactSimulatorParams, MLAnomalyOutput, PeerBenchmarkResult,
 )
-
 from agentic_system import reporting
 from agentic_system.analysis import analyze_evidence, build_peer_benchmark
 from agentic_system.investigation import build_steps, collect_evidence
-
 ML = MLAnomalyOutput(
     building_id="Rat_education_Denise", site_id="Rat", sub_primaryspaceusage="College Laboratory",
     sqm=4500.0, timestamp="2017-07-15 02:00:00", actual_kwh=450.0, expected_kwh=280.0,
     excess_kwh=170.0, deviation_percentage=60.7, severity="High",
 )
-
 
 def _inputs():
     ev = collect_evidence(ML)
@@ -80,7 +76,7 @@ def test_llm_cannot_change_factual_fields():
 
 def test_evidence_lists_are_aligned_and_recommendations_sorted():
     r = reporting.generate_report(*_inputs(), llm=FakeLLM())
-    assert len(r.evidence.confirmed_findings_en) == len(r.evidence.confirmed_findings_ar) == 1
+    assert len(r.evidence.confirmed_findings_en) == len(r.evidence.confirmed_findings_ar) > 1
     assert len(r.evidence.possible_explanations_en) == len(r.evidence.possible_explanations_ar) == 1
     assert [x.priority for x in r.recommendations] == [1, 2]
 
