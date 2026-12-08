@@ -31,8 +31,8 @@ operational waste or a justified seasonal peak, then write the report.
 
 CLASSIFICATION
 - TRUE_OPERATIONAL_OUTLIER: the excess is isolated to this building (peers normal) and NOT explained by weather.
-- SEASONAL_PEAK: the excess is explained by extreme weather and/or moves together with peer buildings, \
-or the deviation is minor. This must NOT raise a false alarm.
+- SEASONAL_PEAK: weather data is present and confirms the excess is explained by extreme weather and/or \
+moves together with peer buildings (including minor aligned deviations). Never classify SEASONAL_PEAK when weather data is missing. This must NOT raise a false alarm.
 - `verdict_hint` is a rule-based suggestion. Follow it unless the facts clearly contradict it. \
 If it is UNCERTAIN, decide conservatively from the facts, and state the uncertainty and the \
 missing evidence in possible_explanations.

@@ -119,7 +119,9 @@ def analyze_evidence(ml: MLAnomalyOutput, ev: Dict[str, Any]) -> EvidenceAnalysi
     # An operational outlier can only be claimed when weather is KNOWN to be non-extreme:
     # missing weather data must never be read as "no seasonal explanation".
     weather_known = a.temperature_c is not None
-    if a.peers_aligned and (a.extreme_weather or ml.deviation_percentage < config.MINOR_DEVIATION_PCT):
+    if weather_known and a.peers_aligned and (
+        a.extreme_weather or ml.deviation_percentage < config.MINOR_DEVIATION_PCT
+    ):
         a.verdict_hint = "SEASONAL_PEAK"
     elif (weather_known and a.peers_count and not a.peers_aligned
           and a.peer_gap_pct > 0 and not a.extreme_weather):
