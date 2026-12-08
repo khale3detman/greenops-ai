@@ -171,9 +171,9 @@ if result:
 
     summary_en = result.get("executive_summary_en", "")
     summary_ar = result.get("executive_summary_ar", "")
-    is_preliminary = summary_en.startswith("PRELIMINARY ASSESSMENT") or summary_ar.startswith(("????? ????", "????? ?????"))
+    is_preliminary = summary_en.startswith("PRELIMINARY ASSESSMENT") or summary_ar.startswith(("تقييم أولي", "تقييم مبدئي"))
     if is_preliminary:
-        st.warning(tr("?? Preliminary assessment ? verify missing evidence.", "?? ????? ????? ? ??? ?????? ?? ?????? ???????."))
+        st.warning(tr("🟡 Preliminary assessment — verify missing evidence.", "🟡 تقييم مبدئي — يجب التحقق من الأدلة الناقصة."))
     elif result["anomaly_type"] == "TRUE_OPERATIONAL_OUTLIER":
         st.error(tr("🔴 Operational waste detected", "🔴 هدر تشغيلي شاذ"))
     else:
@@ -218,12 +218,17 @@ if result:
     chart.add_trace(go.Scatter(x=labels, y=expected, mode="lines+markers",
                                name=tr("Expected", "المتوقع"), line=dict(dash="dash")))
     is_waste = result["anomaly_type"] == "TRUE_OPERATIONAL_OUTLIER"
+    point_name = (
+        tr("Preliminary point", "نقطة مبدئية") if is_preliminary
+        else (tr("Anomaly", "نقطة الشذوذ") if is_waste else tr("Checked point", "النقطة المفحوصة"))
+    )
+    point_color = "orange" if is_preliminary else ("red" if is_waste else "green")
     chart.add_trace(go.Scatter(
         x=[short_time(detection["timestamp"])],
         y=[detection["actual_kwh"]],
         mode="markers",
-        name=tr("Anomaly", "نقطة الشذوذ") if is_waste else tr("Checked point", "النقطة المفحوصة"),
-        marker=dict(size=18, color="red" if is_waste else "green", symbol="circle-open",
+        name=point_name,
+        marker=dict(size=18, color=point_color, symbol="circle-open",
                     line=dict(width=4)),
     ))
     chart.update_layout(yaxis_title="kWh", xaxis_type="category",
@@ -271,6 +276,11 @@ if result:
 
     # 15) محاكي التوفير: الحساب هنا في الواجهة من غير طلب للسيرفر
     st.subheader(tr("🎛️ What-if simulator", "🎛️ محاكي التوفير"))
+    if is_preliminary:
+        st.info(tr(
+            "Simulated savings below are conditional on confirming actual operational waste once missing evidence is verified.",
+            "الأرقام المعروضة في المحاكي افتراضية ومشروطة بتأكيد وجود هدر فعلي بعد استكمال الأدلة."
+        ))
     params = result["simulator_params"]
     if params["excess_kwh"] <= 0:
         st.success(tr("No excess consumption to reduce in this case.",
