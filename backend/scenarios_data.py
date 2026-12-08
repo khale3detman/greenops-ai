@@ -27,7 +27,7 @@ SCENARIOS_CATALOG = [
         "scenario_id": "scenario_02",
         "title_en": "Scenario 02: Weekend High Occupancy Pattern (True Outlier)",
         "title_ar": "السيناريو 02: استهلاك مرتفع خلال عطلة نهاية الأسبوع (هدر شاذ)",
-        "description_en": "Building operating at near-weekday load on Sunday afternoon when classes are suspended.",
+        "description_en": "Building operating at near-weekday load on Sunday afternoon compared to peer campus buildings.",
         "description_ar": "تشغيل المبنى بحمل يقارب أيام الدراسة يوم الأحد ظهراً رغم توقف المحاضرات.",
     },
     {
@@ -39,7 +39,7 @@ SCENARIOS_CATALOG = [
     },
     {
         "scenario_id": "scenario_04",
-        "title_en": "Scenario 04: Summer Heatwave & Exam Peak (No False Alarm)",
+        "title_en": "Scenario 04: Summer Heatwave Peak (No False Alarm)",
         "title_ar": "السيناريو 04: ذروة الصيف والامتحانات (استهلاك مبرر بدون إنذار كاذب)",
         "description_en": "High load (460 kWh) correctly identified as a justified seasonal peak via weather & peer data.",
         "description_ar": "استهلاك مرتفع (460 كيلوواط/ساعة) تميّز النظام بذكاء أنه ذروة موسمية مبررة دون إصدار إنذار كاذب.",

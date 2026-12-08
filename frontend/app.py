@@ -169,7 +169,12 @@ result = st.session_state.get("result")
 if result:
     st.divider()
 
-    if result["anomaly_type"] == "TRUE_OPERATIONAL_OUTLIER":
+    summary_en = result.get("executive_summary_en", "")
+    summary_ar = result.get("executive_summary_ar", "")
+    is_preliminary = summary_en.startswith("PRELIMINARY ASSESSMENT") or summary_ar.startswith(("????? ????", "????? ?????"))
+    if is_preliminary:
+        st.warning(tr("?? Preliminary assessment ? verify missing evidence.", "?? ????? ????? ? ??? ?????? ?? ?????? ???????."))
+    elif result["anomaly_type"] == "TRUE_OPERATIONAL_OUTLIER":
         st.error(tr("🔴 Operational waste detected", "🔴 هدر تشغيلي شاذ"))
     else:
         st.success(tr("🟢 Justified seasonal peak (no false alarm)",
