@@ -60,9 +60,11 @@ def analyze(payload):
     return response.json()
 
 
-def run_analysis(payload):
+def run_analysis(payload, file_rows=None):
+    # file_rows = صفوف الملف المرفوع (None لو سيناريو جاهز)
     """يشغّل التحليل ويحفظ النتيجة عشان متتمسحش لما اللغة تتغير."""
     st.session_state.pop("result", None)
+    st.session_state["file_rows"] = file_rows
     try:
         with st.spinner(tr("Analyzing...", "جاري التحليل...")):
             st.session_state["result"] = analyze(payload)
@@ -90,7 +92,7 @@ NUMBER_COLUMNS = ["sqm", "actual_kwh", "expected_kwh", "excess_kwh", "deviation_
 SAMPLE_CSV = (
     "building_id,site_id,sub_primaryspaceusage,sqm,timestamp,actual_kwh,"
     "expected_kwh,excess_kwh,deviation_percentage,severity\n"
-    "Rat_education_Denise,Rat,College Laboratory,4500,2017-07-15 02:00:00,450,280,170,60.7,High\n"
+    "Rat_education_Lee,Rat,K-12 School,26291.5,2017-09-30 18:00:00,593.64,318.68,274.96,86.3,High\n"
 )
 
 
@@ -109,6 +111,12 @@ def read_csv_rows(file):
             item["severity"] = item["severity"].capitalize()
         except (AttributeError, TypeError, ValueError):
             raise ValueError(f"line {line}")
+        # الزيادة والنسبة لازم يطابقوا الفعلي والمتوقع
+        actual, expected = item["actual_kwh"], item["expected_kwh"]
+        if (expected <= 0
+                or abs(item["excess_kwh"] - (actual - expected)) > 0.5
+                or abs(item["deviation_percentage"] - (actual / expected - 1) * 100) > 0.5):
+            raise ValueError(f"line {line}: excess_kwh / deviation_percentage")
         rows.append(item)
     if not rows:
         raise ValueError("empty file")
@@ -145,11 +153,19 @@ with scenarios_tab:
                     run_analysis({"scenario_id": scenario["scenario_id"]})
 
 with upload_tab:
-    st.write(tr("Each row is one reading to investigate. Start from the sample file.",
-                "كل صف في الملف هو قراءة محتاجة تحقيق. ابدأ من الملف النموذجي."))
+    st.write(tr("Each row is one reading to investigate. The expected value is taken from the file "
+                "(it should come from the ML model). Start from the sample file.",
+                "كل صف في الملف هو قراءة محتاجة تحقيق. القيمة المتوقعة بتتاخد من الملف "
+                "(المفروض تكون طالعة من موديل ML). ابدأ من الملف النموذجي."))
     st.download_button(tr("Download sample file", "حمّل ملف نموذجي"), SAMPLE_CSV,
                        file_name="greenops_sample.csv", mime="text/csv")
     uploaded = st.file_uploader(tr("Choose a CSV file", "اختار ملف CSV"), type="csv")
+    # لو الملف اتغير أو اتشال، نمسح أي نتيجة قديمة
+    file_id = uploaded.getvalue() if uploaded else None
+    if file_id != st.session_state.get("file_id"):
+        st.session_state["file_id"] = file_id
+        st.session_state.pop("result", None)
+        st.session_state.pop("file_rows", None)
     if uploaded:
         try:
             rows = read_csv_rows(uploaded)
@@ -161,7 +177,7 @@ with upload_tab:
                 format_func=lambda i: f"{rows[i]['building_id']} | {rows[i]['timestamp']}",
             )
             if st.button(tr("Analyze this reading", "حلّل القراءة دي")):
-                run_analysis({"ml_data": rows[choice]})
+                run_analysis({"ml_data": rows[choice]}, file_rows=rows)
 
 # 9) اعرض ملخص النتيجة
 result = st.session_state.get("result")
@@ -169,7 +185,12 @@ result = st.session_state.get("result")
 if result:
     st.divider()
 
-    if result["anomaly_type"] == "TRUE_OPERATIONAL_OUTLIER":
+    summary_en = result.get("executive_summary_en", "")
+    summary_ar = result.get("executive_summary_ar", "")
+    is_preliminary = summary_en.startswith("PRELIMINARY ASSESSMENT") or summary_ar.startswith(("تقييم أولي", "تقييم مبدئي"))
+    if is_preliminary:
+        st.warning(tr("🟡 Preliminary assessment — verify missing evidence.", "🟡 تقييم مبدئي — يجب التحقق من الأدلة الناقصة."))
+    elif result["anomaly_type"] == "TRUE_OPERATIONAL_OUTLIER":
         st.error(tr("🔴 Operational waste detected", "🔴 هدر تشغيلي شاذ"))
     else:
         st.success(tr("🟢 Justified seasonal peak (no false alarm)",
@@ -185,21 +206,25 @@ if result:
 
     # 10) الرسم البياني: الفعلي مقابل المتوقع
     st.subheader(tr("📈 Consumption: actual vs expected", "📈 الاستهلاك: الفعلي مقابل المتوقع"))
-    try:
-        readings = get_timeseries(detection["building_id"])
-    except requests.RequestException:
-        readings = []
-        st.warning(tr("Could not load the readings history.", "مقدرناش نحمّل القراءات السابقة."))
-
-    stored_count = len(readings)
-    # الداتا الحقيقية فيها آلاف القراءات، فنعرض بس يومين قبل الشذوذ ويوم بعده
-    if len(readings) > 100:
-        center = datetime.fromisoformat(detection["timestamp"])
-        start, end = center - timedelta(hours=48), center + timedelta(hours=24)
-        readings = [r for r in readings if start <= datetime.fromisoformat(r["timestamp"]) <= end]
-    # لو نقطة الشذوذ مش موجودة في القراءات، نضيفها من نتيجة التحليل
-    if all(r["timestamp"] != detection["timestamp"] for r in readings):
-        readings.append({key: detection[key] for key in ("timestamp", "actual_kwh", "expected_kwh")})
+    file_rows = st.session_state.get("file_rows")
+    if file_rows:
+        # ملف مرفوع: الرسم من صفوف الملف نفسه بس، من غير أي قراءات متخزنة
+        readings = [r for r in file_rows if r["building_id"] == detection["building_id"]]
+        stored_count = len(readings)
+    else:
+        try:
+            readings = get_timeseries(detection["building_id"])
+        except requests.RequestException:
+            readings = []
+            st.warning(tr("Could not load the readings history.", "مقدرناش نحمّل القراءات السابقة."))
+        stored_count = len(readings)
+        # الداتا الحقيقية فيها آلاف القراءات، فنعرض بس يومين قبل الشذوذ ويوم بعده
+        if len(readings) > 100:
+            center = datetime.fromisoformat(detection["timestamp"])
+            start, end = center - timedelta(hours=48), center + timedelta(hours=24)
+            readings = [r for r in readings if start <= datetime.fromisoformat(r["timestamp"]) <= end]
+        if all(r["timestamp"] != detection["timestamp"] for r in readings):
+            readings.append({key: detection[key] for key in ("timestamp", "actual_kwh", "expected_kwh")})
 
     # التاريخ مكتوب سنة-شهر-يوم ساعة، فالترتيب الأبجدي هو نفسه الترتيب الزمني
     readings.sort(key=lambda r: r["timestamp"])
@@ -208,23 +233,39 @@ if result:
     expected = [r["expected_kwh"] for r in readings]
 
     chart = go.Figure()
-    chart.add_trace(go.Scatter(x=labels, y=actual, mode="lines+markers",
-                               name=tr("Actual", "الفعلي")))
-    chart.add_trace(go.Scatter(x=labels, y=expected, mode="lines+markers",
-                               name=tr("Expected", "المتوقع"), line=dict(dash="dash")))
-    is_waste = result["anomaly_type"] == "TRUE_OPERATIONAL_OUTLIER"
-    chart.add_trace(go.Scatter(
-        x=[short_time(detection["timestamp"])],
-        y=[detection["actual_kwh"]],
-        mode="markers",
-        name=tr("Anomaly", "نقطة الشذوذ") if is_waste else tr("Checked point", "النقطة المفحوصة"),
-        marker=dict(size=18, color="red" if is_waste else "green", symbol="circle-open",
-                    line=dict(width=4)),
-    ))
+    if file_rows:
+        # قراءات الملف ممكن تكون في أيام متباعدة، فالأعمدة أوضح من الخط
+        fade = [1.0 if r["timestamp"] == detection["timestamp"] else 0.35 for r in readings]
+        chart.add_trace(go.Bar(x=labels, y=actual, name=tr("Actual", "الفعلي"),
+                               marker=dict(opacity=fade), text=actual, textposition="outside"))
+        chart.add_trace(go.Bar(x=labels, y=expected, name=tr("Expected", "المتوقع"),
+                               marker=dict(opacity=fade), text=expected, textposition="outside"))
+    else:
+        chart.add_trace(go.Scatter(x=labels, y=actual, mode="lines+markers",
+                                   name=tr("Actual", "الفعلي")))
+        chart.add_trace(go.Scatter(x=labels, y=expected, mode="lines+markers",
+                                   name=tr("Expected", "المتوقع"), line=dict(dash="dash")))
+        is_waste = result["anomaly_type"] == "TRUE_OPERATIONAL_OUTLIER"
+        point_name = (
+            tr("Preliminary point", "نقطة مبدئية") if is_preliminary
+            else (tr("Anomaly", "نقطة الشذوذ") if is_waste else tr("Checked point", "النقطة المفحوصة"))
+        )
+        point_color = "orange" if is_preliminary else ("red" if is_waste else "green")
+        chart.add_trace(go.Scatter(
+            x=[short_time(detection["timestamp"])],
+            y=[detection["actual_kwh"]],
+            mode="markers",
+            name=point_name,
+            marker=dict(size=18, color=point_color, symbol="circle-open",
+                        line=dict(width=4)),
+        ))
     chart.update_layout(yaxis_title="kWh", xaxis_type="category",
                         legend=dict(orientation="h", y=1.15))
     st.plotly_chart(chart)
-    if stored_count < 24:
+    if file_rows:
+        st.caption(tr("Chart drawn from the uploaded file only. Weather and peer comparison come from the system database.",
+                      "الرسم من الملف المرفوع بس. الطقس ومقارنة المباني المثيلة جايين من داتابيز النظام."))
+    elif stored_count < 24:
         st.caption(tr(f"Limited sample data: only {stored_count} stored reading(s) for this building.",
                       f"داتا تجريبية محدودة: عدد القراءات المتخزنة للمبنى ده {stored_count} بس."))
 
@@ -266,6 +307,11 @@ if result:
 
     # 15) محاكي التوفير: الحساب هنا في الواجهة من غير طلب للسيرفر
     st.subheader(tr("🎛️ What-if simulator", "🎛️ محاكي التوفير"))
+    if is_preliminary:
+        st.info(tr(
+            "Simulated savings below are conditional on confirming actual operational waste once missing evidence is verified.",
+            "الأرقام المعروضة في المحاكي افتراضية ومشروطة بتأكيد وجود هدر فعلي بعد استكمال الأدلة."
+        ))
     params = result["simulator_params"]
     if params["excess_kwh"] <= 0:
         st.success(tr("No excess consumption to reduce in this case.",
