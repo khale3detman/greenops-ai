@@ -103,7 +103,7 @@ h1 {
 
 /* Compact controls aligned with Streamlit's top toolbar */
 .st-key-top_right_controls {
-  position: fixed !important;
+  position: fixed important;
   top: .18rem !important;
   right: 11.2rem !important;
   width: 220px !important;
