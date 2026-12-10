@@ -61,75 +61,162 @@ def analyze_evidence(ml: MLAnomalyOutput, ev: Dict[str, Any]) -> EvidenceAnalysi
     except ValueError:
         a.missing_evidence.append("timestamp_unparseable")
 
-    # --- meter history (compare with the reading just before the flagged hour) ---
-    history = [r for r in ev.get("get_meter_history", []) if r.get("timestamp") != ml.timestamp]
-    if history and history[-1].get("actual_kwh"):
-        prev = history[-1]["actual_kwh"]
+    # --- meter history ---
+    history = ev.get("get_meter_history", [])
+    valid_history = [
+        r for r in history
+        if r.get("timestamp") != ml.timestamp
+        and r.get("actual_kwh") is not None
+        and float(r.get("actual_kwh", 0)) > 0
+    ]
+    if valid_history:
+        previous = valid_history[-1]
+        prev = float(previous["actual_kwh"])
         a.prev_kwh = prev
-        a.jump_vs_prev_pct = round((ml.actual_kwh - prev) / prev * 100, 1)
-        a.sudden_jump = a.jump_vs_prev_pct >= config.SUDDEN_JUMP_PCT
-        a.fact(f"The previous hourly reading was {prev} kWh "
-               f"({_signed(a.jump_vs_prev_pct)}% change to the flagged hour).",
-               f"القراءة الساعية السابقة كانت {prev} كيلوواط/ساعة "
-               f"(تغيّر {_signed(a.jump_vs_prev_pct)}% حتى الساعة المرصودة).")
+        a.jump_vs_prev_pct = round(
+            (ml.actual_kwh - prev) / prev * 100, 1
+        )
+        a.sudden_jump = (
+            a.jump_vs_prev_pct >= config.SUDDEN_JUMP_PCT
+        )
+        a.fact(
+            f"The previous available hourly reading was {prev} kWh "
+            f"({_signed(a.jump_vs_prev_pct)}% change).",
+            f"كانت آخر قراءة ساعية متاحة {prev} كيلوواط/ساعة "
+            f"(تغير بنسبة {_signed(a.jump_vs_prev_pct)}%)."
+        )
     else:
         a.missing_evidence.append("meter_history")
-        a.fact("No earlier meter readings were available for this building.",
-               "لا توجد قراءات سابقة متاحة لهذا المبنى.")
-
-    # --- weather ---
-    temp = ev.get("get_weather_context", {}).get("air_temperature")
+        a.fact(
+            "No valid previous meter reading was available.",
+            "لم تتوفر قراءة سابقة صالحة للعداد."
+        )
+     # --- weather ---
+    weather = ev.get("get_weather_context", {})
+    temp = weather.get("air_temperature")
     if temp is None:
         a.missing_evidence.append("weather")
-        a.fact("No weather record was available for this timestamp, so weather could neither be "
-               "confirmed nor ruled out as an explanation.",
-               "لا يوجد سجل طقس لهذا التوقيت، لذلك لا يمكن تأكيد الطقس كتفسير ولا استبعاده.")
+        a.fact(
+            "No weather record was available for this timestamp. "
+            "Weather cannot be confirmed or ruled out as an explanation.",
+            "لا توجد بيانات طقس متاحة لهذا التوقيت، "
+            "لذلك لا يمكن تأكيد الطقس أو استبعاده كتفسير."
+        )
     else:
         a.temperature_c = float(temp)
-        a.extreme_weather = temp >= config.EXTREME_HEAT_C or temp <= config.EXTREME_COLD_C
-        label_en = "extreme" if a.extreme_weather else "mild"
-        label_ar = "متطرفة" if a.extreme_weather else "معتدلة"
-        a.fact(f"Outdoor temperature was {temp}°C ({label_en} conditions).",
-               f"درجة الحرارة الخارجية كانت {temp}°م (ظروف {label_ar}).")
-
+        a.extreme_weather = (
+            a.temperature_c >= config.EXTREME_HEAT_C
+            or a.temperature_c <= config.EXTREME_COLD_C
+        )
+        label_en = "extreme" if a.extreme_weather else "non-extreme"
+        label_ar = "متطرفة" if a.extreme_weather else "غير متطرفة"
+        a.fact(
+            f"Recorded outdoor temperature was {a.temperature_c}°C "
+            f"({label_en} according to the configured threshold).",
+            f"درجة الحرارة الخارجية المسجلة كانت {a.temperature_c}°م "
+            f"(ظروف {label_ar} وفق الحدود المحددة)."
+        )
+        # Extra weather metrics are used only if the data provider supplies them.
+        avg_24 = weather.get("temperature_24h_avg")
+        avg_72 = weather.get("temperature_72h_avg")
+        extreme_hours = weather.get("extreme_hours_24h")
+        if avg_24 is not None:
+            a.fact(
+                f"The 24-hour average outdoor temperature was {avg_24}°C.",
+                f"متوسط درجة الحرارة الخارجية خلال 24 ساعة كان {avg_24}°م."
+            )
+        if avg_72 is not None:
+            a.fact(
+                f"The 72-hour average outdoor temperature was {avg_72}°C.",
+                f"متوسط درجة الحرارة الخارجية خلال 72 ساعة كان {avg_72}°م."
+            )
+        if extreme_hours is not None:
+            a.fact(
+                f"{extreme_hours} extreme-temperature observations "
+                "were recorded during the previous 24 hours.",
+                f"تم تسجيل {extreme_hours} قراءة لدرجات حرارة متطرفة "
+                "خلال آخر 24 ساعة."
+            )
+         
     # --- peers ---
     peers = ev.get("compare_peer_buildings", {})
-    if "error" in peers or peers.get("compared_buildings_count", 0) == 0:
+    peer_count = peers.get("compared_buildings_count", 0)
+    if (
+        "error" in peers
+        or peer_count < 2
+        or peers.get("evidence_strength", "LOW") == "LOW"
+        or peers.get("peers_avg_deviation_pct") is None
+    ):
         a.missing_evidence.append("peers")
-        a.fact("No comparable peer-building data was available at this timestamp.",
-               "لا توجد بيانات مبانٍ مثيلة قابلة للمقارنة في هذا التوقيت.")
+        a.peer_strength = "LOW"
+        a.fact(
+            "Reliable peer-building evidence was insufficient "
+            "for a confident comparison.",
+            "الأدلة الموثوقة من المباني المثيلة غير كافية "
+            "لإجراء مقارنة حاسمة."
+        )
     else:
-        a.peers_count = peers["compared_buildings_count"]
-        a.peers_avg_pct = peers["peers_avg_deviation_pct"]
-        a.peer_strength = peers.get("evidence_strength", "LOW")
-        a.peer_gap_pct = round(ml.deviation_percentage - a.peers_avg_pct, 1)
-        a.peers_aligned = abs(a.peer_gap_pct) <= config.PEER_TOLERANCE_PCT
+        a.peers_count = peer_count
+        a.peers_avg_pct = float(
+            peers["peers_avg_deviation_pct"]
+        )
+        a.peer_strength = peers["evidence_strength"]
+        a.peer_gap_pct = round(
+            ml.deviation_percentage - a.peers_avg_pct, 1
+        )
+        # Prefer a tolerance calculated by the data provider.
+        tolerance = peers.get(
+            "peer_tolerance_pct",
+            config.PEER_TOLERANCE_PCT
+        )
+        a.peers_aligned = (
+            abs(a.peer_gap_pct) <= float(tolerance)
+        )
         if a.peers_aligned:
-            rel_en, rel_ar = "in line with", "متوافق مع"
+            relation_en = "aligned with"
+            relation_ar = "متوافق مع"
         elif a.peer_gap_pct > 0:
-            rel_en, rel_ar = "well above", "أعلى بكثير من"
+            relation_en = "above"
+            relation_ar = "أعلى من"
         else:
-            rel_en, rel_ar = "below", "أقل من"
-        a.fact(f"Target deviation (+{ml.deviation_percentage}%) is {rel_en} {a.peers_count} "
-               f"peer buildings (avg {a.peers_avg_pct}%).",
-               f"انحراف المبنى (+{ml.deviation_percentage}%) {rel_ar} {a.peers_count} "
-               f"مبانٍ مثيلة (متوسط {a.peers_avg_pct}%).")
-
-    # --- rule-based verdict hint ---
-    # An operational outlier can only be claimed when weather is KNOWN to be non-extreme:
-    # missing weather data must never be read as "no seasonal explanation".
+            relation_en = "below"
+            relation_ar = "أقل من"
+        a.fact(
+            f"Target deviation (+{ml.deviation_percentage}%) is "
+            f"{relation_en} {a.peers_count} qualified peer buildings "
+            f"(average {a.peers_avg_pct}%, evidence {a.peer_strength}).",
+            f"انحراف المبنى المستهدف (+{ml.deviation_percentage}%) "
+            f"{relation_ar} {a.peers_count} مبانٍ مثيلة مؤهلة "
+            f"(المتوسط {a.peers_avg_pct}%، قوة الدليل {a.peer_strength})."
+        )
+    # --- conservative rule-based verdict ---
     weather_known = a.temperature_c is not None
-    if weather_known and a.peers_aligned and (
-        a.extreme_weather or ml.deviation_percentage < config.MINOR_DEVIATION_PCT
+    peers_reliable = (
+        a.peers_count >= 2
+        and a.peer_strength in ("MODERATE", "HIGH")
+        and a.peer_gap_pct is not None
+    )
+    if (
+        weather_known
+        and a.extreme_weather
+        and (
+            ml.deviation_percentage < config.MINOR_DEVIATION_PCT
+            or (peers_reliable and a.peers_aligned)
+        )
     ):
         a.verdict_hint = "SEASONAL_PEAK"
-    elif (weather_known and a.peers_count and not a.peers_aligned
-          and a.peer_gap_pct > 0 and not a.extreme_weather):
-        a.verdict_hint = "TRUE_OPERATIONAL_OUTLIER"
+    elif (
+        weather_known
+        and not a.extreme_weather
+        and peers_reliable
+        and not a.peers_aligned
+        and a.peer_gap_pct > config.PEER_TOLERANCE_PCT
+    ):
+        a.verdict_hint = "TRUE_OPERATIONAL_OUTLIER
     else:
         a.verdict_hint = "UNCERTAIN"
     return a
-
+ 
 def build_peer_benchmark(ml: MLAnomalyOutput, a: EvidenceAnalysis) -> PeerBenchmarkResult:
     """Build the PeerBenchmarkResult deterministically (the LLM never writes it)."""
     if a.peers_count:
