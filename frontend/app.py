@@ -20,23 +20,25 @@ if "ui_language" not in st.session_state:
 if "light_mode" not in st.session_state:
     st.session_state["light_mode"] = False
 
-lang_col, theme_col, _spacer = st.columns([1, 1, 8])
-with lang_col:
-    language = st.selectbox(
-        "Language",
-        ["EN", "AR"],
-        index=0 if st.session_state["ui_language"] == "en" else 1,
-        label_visibility="collapsed",
-        key="language_picker",
-    )
-    st.session_state["ui_language"] = "ar" if language == "AR" else "en"
-with theme_col:
-    light_mode = st.toggle(
-        "☀️ Light mode",
-        value=st.session_state["light_mode"],
-        key="light_mode_toggle",
-    )
-    st.session_state["light_mode"] = light_mode
+with st.container(key="top_right_controls"):
+    lang_col, theme_col = st.columns([1, 1], gap="small")
+    with lang_col:
+        language = st.radio(
+            "Language",
+            ["EN", "AR"],
+            index=0 if st.session_state["ui_language"] == "en" else 1,
+            horizontal=True,
+            label_visibility="collapsed",
+            key="language_picker",
+        )
+        st.session_state["ui_language"] = "ar" if language == "AR" else "en"
+    with theme_col:
+        light_mode = st.toggle(
+            "Light",
+            value=st.session_state["light_mode"],
+            key="light_mode_toggle",
+        )
+        st.session_state["light_mode"] = light_mode
 
 lang = st.session_state["ui_language"]
 
@@ -70,11 +72,123 @@ theme_css = """
 [data-testid="stMain"] { color: var(--go-text); }
 [data-testid="stVerticalBlock"] > [data-testid="stElementContainer"] { }
 h1, h2, h3 { letter-spacing: -.025em; }
+.go-brand {
+  width: 100%;
+  text-align: center;
+  font-size: clamp(2rem, 3.2vw, 2.8rem);
+  line-height: 1.2;
+  font-weight: 850;
+  letter-spacing: -.04em;
+  color: #7dd3fc;
+  text-shadow: 0 0 12px rgba(56,189,248,.68), 0 0 30px rgba(56,189,248,.3);
+  margin: 0 auto 18px;
+  padding-top: 2px;
+}
 h1 {
   color: #eaf7ff !important;
   text-shadow: 0 0 18px rgba(56,189,248,.38), 0 0 38px rgba(56,189,248,.14);
 }
 [data-testid="stCaptionContainer"] { color: var(--go-muted); }
+
+/* Compact controls aligned with Streamlit's top toolbar */
+.st-key-top_right_controls {
+  position: fixed !important;
+  top: .18rem !important;
+  right: 11.2rem !important;
+  width: 220px !important;
+  z-index: 1000000 !important;
+  background: transparent !important;
+  font-family: inherit !important;
+  font-size: .875rem !important;
+}
+.st-key-top_right_controls [data-testid="stHorizontalBlock"] {
+  align-items: center;
+  gap: .35rem !important;
+}
+.st-key-top_right_controls [data-testid="stRadio"] > label,
+.st-key-top_right_controls [data-testid="stToggle"] > label {
+  display: none !important;
+}
+.st-key-top_right_controls [data-testid="stRadio"] [role="radiogroup"] {
+  gap: .25rem;
+}
+.st-key-top_right_controls [data-testid="stRadio"] label {
+  padding: .15rem .42rem !important;
+  font-size: .82rem !important;
+  color: #e5e7eb !important;
+}
+.st-key-top_right_controls [data-testid="stToggle"] {
+  margin-top: 0 !important;
+}
+.st-key-top_right_controls [data-testid="stToggle"] p {
+  font-size: .82rem !important;
+  color: #e5e7eb !important;
+}
+@media (max-width: 850px) {
+  .st-key-top_right_controls {
+    top: 3.2rem !important;
+    right: .8rem !important;
+    width: 210px !important;
+  }
+}
+
+/* Scenario cards: subtle energy-green tint and lift on hover */
+.st-key-scenario_card_0,
+.st-key-scenario_card_1,
+.st-key-scenario_card_2,
+.st-key-scenario_card_3,
+[class*="st-key-scenario_card_"] {
+  background: linear-gradient(145deg, rgba(12, 75, 57, .48), rgba(16, 48, 47, .82)) !important;
+  border: 1px solid rgba(52, 211, 153, .42) !important;
+  border-radius: 16px !important;
+  transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease !important;
+}
+[class*="st-key-scenario_card_"] [data-testid="stVerticalBlockBorderWrapper"] {
+  background: transparent !important;
+  border-color: rgba(52, 211, 153, .42) !important;
+  border-radius: 16px !important;
+}
+[class*="st-key-scenario_card_"]:hover {
+  transform: translateY(-4px);
+  border-color: rgba(110, 231, 183, .9) !important;
+  box-shadow: 0 10px 30px rgba(16, 185, 129, .2), 0 0 15px rgba(52, 211, 153, .12) !important;
+}
+
+/* Investigation steps: warm orange like the lightning brand mark */
+[class*="st-key-investigation_step_"] {
+  background: linear-gradient(145deg, rgba(112, 57, 18, .38), rgba(65, 39, 25, .82)) !important;
+  border: 1px solid rgba(251, 146, 60, .48) !important;
+  border-radius: 15px !important;
+  transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease !important;
+}
+[class*="st-key-investigation_step_"] [data-testid="stVerticalBlockBorderWrapper"] {
+  background: transparent !important;
+  border-color: rgba(251, 146, 60, .48) !important;
+  border-radius: 15px !important;
+}
+[class*="st-key-investigation_step_"]:hover {
+  transform: translateY(-3px);
+  border-color: rgba(253, 186, 116, .95) !important;
+  box-shadow: 0 9px 26px rgba(249, 115, 22, .2), 0 0 15px rgba(251, 146, 60, .13) !important;
+}
+
+/* Green simulator result tiles */
+[class*="st-key-simulator_metric_"] {
+  background: linear-gradient(145deg, rgba(10, 91, 62, .55), rgba(13, 57, 48, .88)) !important;
+  border: 1px solid rgba(52, 211, 153, .5) !important;
+  border-radius: 15px !important;
+  padding: .45rem .7rem !important;
+  transition: transform .2s ease, box-shadow .2s ease !important;
+}
+[class*="st-key-simulator_metric_"] [data-testid="stVerticalBlockBorderWrapper"] {
+  background: transparent !important;
+  border-color: rgba(52, 211, 153, .5) !important;
+  border-radius: 15px !important;
+}
+[class*="st-key-simulator_metric_"]:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 8px 24px rgba(16, 185, 129, .18) !important;
+}
 div[data-testid="stVerticalBlockBorderWrapper"] {
   background: linear-gradient(145deg, rgba(23,42,61,.96), rgba(15,29,44,.96));
   border: 1px solid var(--go-border);
@@ -172,6 +286,15 @@ button[data-baseweb="tab"][aria-selected="true"] {
 
 if st.session_state["light_mode"]:
     theme_css = theme_css.replace(
+        "background: linear-gradient(145deg, rgba(12, 75, 57, .48), rgba(16, 48, 47, .82)) !important;",
+        "background: linear-gradient(145deg, rgba(220, 252, 231, .96), rgba(236, 253, 245, .98)) !important;"
+    ).replace(
+        "background: linear-gradient(145deg, rgba(112, 57, 18, .38), rgba(65, 39, 25, .82)) !important;",
+        "background: linear-gradient(145deg, rgba(255, 237, 213, .96), rgba(255, 247, 237, .98)) !important;"
+    ).replace(
+        "background: linear-gradient(145deg, rgba(10, 91, 62, .55), rgba(13, 57, 48, .88)) !important;",
+        "background: linear-gradient(145deg, rgba(220, 252, 231, .98), rgba(236, 253, 245, .98)) !important;"
+    ).replace(
         "--go-bg: #0b1420;", "--go-bg: #eef5fa;"
     ).replace(
         "--go-panel: #142334;", "--go-panel: #ffffff;"
@@ -307,6 +430,10 @@ def read_csv_rows(file):
 
 # 6) العنوان والواجهة الرئيسية
 st.markdown(
+    '<div class="go-brand">⚡ GreenOps AI</div>',
+    unsafe_allow_html=True,
+)
+st.markdown(
     f"""
     <section class="go-hero">
       <div class="go-particles"></div>
@@ -323,12 +450,6 @@ st.markdown(
       </div>
     </section>
     """,
-    unsafe_allow_html=True,
-)
-st.markdown(
-    '<div style="font-size:1.65rem;font-weight:800;letter-spacing:-.03em;'
-    'color:#7dd3fc;text-shadow:0 0 14px rgba(56,189,248,.55);margin:0 0 2px;">'
-    '⚡ GreenOps AI</div>',
     unsafe_allow_html=True,
 )
 st.caption(tr("Evidence-based building energy intelligence",
@@ -356,7 +477,7 @@ with scenarios_tab:
     columns = st.columns(2)
     for index, scenario in enumerate(scenarios):
         with columns[index % 2]:
-            with st.container(border=True):
+            with st.container(border=True, key=f"scenario_card_{index}"):
                 st.markdown(
                     f"<div style='display:inline-block;padding:4px 10px;border-radius:20px;"
                     f"background:rgba(56,189,248,.12);color:#7dd3fc;font-size:.76rem;"
@@ -513,8 +634,8 @@ if result:
 
     # 11) خطوات التحقيق
     st.subheader(tr("🔎 Investigation steps", "🔎 خطوات التحقيق"))
-    for step in result["investigation_steps"]:
-        with st.container(border=True):
+    for step_index, step in enumerate(result["investigation_steps"]):
+        with st.container(border=True, key=f"investigation_step_{step_index}"):
             st.markdown(f"**{step['step_number']}. {step['step_name']}**  `{step['tool_used']}`")
             st.write(step[f"summary_{lang}"])
 
@@ -565,10 +686,16 @@ if result:
         )
         saved_kwh = params["excess_kwh"] * percent / 100
         col1, col2, col3 = st.columns(3)
-        col1.metric(tr("Energy saved", "الطاقة الموفرة"), f"{saved_kwh:.1f} kWh")
-        col2.metric(tr("Cost saved", "التكلفة الموفرة"), f"{saved_kwh * params['tariff_rate']:.2f}")
-        col3.metric(tr("CO2 avoided", "انبعاثات تم تجنبها"),
-                    f"{saved_kwh * params['co2_factor']:.1f} kg")
+        with col1:
+            with st.container(border=True, key="simulator_metric_energy"):
+                st.metric(tr("Energy saved", "الطاقة الموفرة"), f"{saved_kwh:.1f} kWh")
+        with col2:
+            with st.container(border=True, key="simulator_metric_cost"):
+                st.metric(tr("Cost saved", "التكلفة الموفرة"), f"{saved_kwh * params['tariff_rate']:.2f}")
+        with col3:
+            with st.container(border=True, key="simulator_metric_co2"):
+                st.metric(tr("CO2 avoided", "انبعاثات تم تجنبها"),
+                          f"{saved_kwh * params['co2_factor']:.1f} kg")
         st.caption(params[f"disclaimer_{lang}"])
         st.caption(tr(
             f"Assumed tariff {params['tariff_rate']} per kWh and {params['co2_factor']} kg CO2 per kWh "
