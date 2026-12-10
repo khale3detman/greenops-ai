@@ -15,8 +15,8 @@ API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
 st.set_page_config(page_title="GreenOps AI", page_icon="⚡", layout="wide")
 
 # 3) اختيار اللغة من القائمة الجانبية
-language = st.sidebar.radio("Language / اللغة", ["العربية", "English"])
-lang = "ar" if language == "العربية" else "en"
+language = st.sidebar.radio("Language / اللغة", ["ar", "English"])
+lang = "ar" if language == "ar" else "en"
 
 
 def tr(en, ar):
