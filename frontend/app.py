@@ -8,6 +8,11 @@ import plotly.graph_objects as go
 import requests
 import streamlit as st
 
+try:
+    from frontend.alerts import render_alert, render_alert_sidebar
+except ImportError:
+    from alerts import render_alert, render_alert_sidebar
+
 # 1) عنوان الـ backend (على جهازك دلوقتي، وبعدين هيبقى رابط Render)
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
 
@@ -185,18 +190,10 @@ result = st.session_state.get("result")
 if result:
     st.divider()
 
+    render_alert(result, lang=lang)
     summary_en = result.get("executive_summary_en", "")
     summary_ar = result.get("executive_summary_ar", "")
-    is_preliminary = summary_en.startswith("PRELIMINARY ASSESSMENT") or summary_ar.startswith(("تقييم أولي", "تقييم مبدئي"))
-    if is_preliminary:
-        st.warning(tr("🟡 Preliminary assessment — verify missing evidence.", "🟡 تقييم مبدئي — يجب التحقق من الأدلة الناقصة."))
-    elif result["anomaly_type"] == "TRUE_OPERATIONAL_OUTLIER":
-        st.error(tr("🔴 Operational waste detected", "🔴 هدر تشغيلي شاذ"))
-    else:
-        st.success(tr("🟢 Justified seasonal peak (no false alarm)",
-                      "🟢 ذروة موسمية مبررة (مفيش إنذار كاذب)"))
-
-    st.write(result[f"executive_summary_{lang}"])
+    is_preliminary = summary_en.startswith("PRELIMINARY ASSESSMENT") or summary_ar.startswith(("????? ????", "????? ?????"))
 
     detection = result["ml_detection"]
     col1, col2, col3 = st.columns(3)
