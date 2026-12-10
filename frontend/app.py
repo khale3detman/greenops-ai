@@ -19,24 +19,40 @@ API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
 # 2) إعدادات الصفحة (لازم تكون أول أمر Streamlit)
 st.set_page_config(page_title="GreenOps AI", page_icon="⚡", layout="wide")
 
-# 3) اختيار اللغة من القائمة الجانبية
-language = st.sidebar.radio("Language / اللغة", ["العربية", "English"])
-lang = "ar" if language == "العربية" else "en"
+# 3) ?????? ????? ?? ??????? ???????? (????? ?????? ?? ?????? ???? ?? ????)
+language = st.sidebar.radio(
+    "Language / ?????",
+    ["???????", "English"],
+    horizontal=True,
+    key="fixed_lang_toggle",
+)
+lang = "ar" if language == "???????" else "en"
 
 
 def tr(en, ar):
-    """يرجع النص حسب اللغة المختارة."""
+    """???? ???? ??? ????? ????????."""
     return ar if lang == "ar" else en
 
 
-# 4) العربي يتكتب من اليمين للشمال
-if lang == "ar":
-    st.markdown(
-        "<style>[data-testid='stMain'] {direction: rtl; text-align: right;}"
-        "[data-testid='stPlotlyChart'], [data-testid='stSlider'] {direction: ltr;}"
-        "[data-testid='stMetricValue'] {direction: ltr; text-align: right;}</style>",
-        unsafe_allow_html=True,
-    )
+# 4) ????? ???? ??????? ?? ??? DOM ?????? ???? ???? ?????? ??? ????? ?????
+_direction_css = (
+    "[data-testid='stMain'] {direction: rtl; text-align: right;}"
+    "[data-testid='stPlotlyChart'], [data-testid='stSlider'] {direction: ltr;}"
+    "[data-testid='stMetricValue'] {direction: ltr; text-align: right;}"
+    if lang == "ar"
+    else "[data-testid='stMain'] {direction: ltr; text-align: left;}"
+)
+_style_tag = (
+    "<style>"
+    "[data-testid='stSidebar'] {direction: ltr; text-align: left;}"
+    "[data-testid='stSidebar'] [data-testid='stRadio'] > div {flex-direction: row; gap: 1rem;}"
+    f"{_direction_css}"
+    "</style>"
+)
+if hasattr(st, "html"):
+    st.html(_style_tag)
+else:
+    st.markdown(_style_tag, unsafe_allow_html=True)
 
 
 # تصحية السيرفر: طلب /health في الخلفية مرة واحدة أول ما الصفحة تفتح
