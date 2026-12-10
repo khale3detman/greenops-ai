@@ -143,7 +143,7 @@ def analyze_evidence(ml: MLAnomalyOutput, ev: Dict[str, Any]) -> EvidenceAnalysi
     peer_count = peers.get("compared_buildings_count", 0)
     if (
         "error" in peers
-        or peer_count < 2
+        or peer_count < config.MIN_RELIABLE_PEERS
         or peers.get("evidence_strength", "LOW") == "LOW"
         or peers.get("peers_avg_deviation_pct") is None
     ):
