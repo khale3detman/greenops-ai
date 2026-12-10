@@ -16,7 +16,7 @@ SEASONAL_EVIDENCE = {
     "get_meter_history": [{"timestamp": "2017-07-20 13:00:00", "actual_kwh": 455.0}],
     "get_weather_context": {"air_temperature": 38.5},
     "compare_peer_buildings": {"compared_buildings_count": 2, "peers_avg_deviation_pct": 4.1,
-                               "evidence_strength": "LOW"},
+                               "evidence_strength": "MODERATE"},
 }
 
 

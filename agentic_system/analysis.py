@@ -212,7 +212,7 @@ def analyze_evidence(ml: MLAnomalyOutput, ev: Dict[str, Any]) -> EvidenceAnalysi
         and not a.peers_aligned
         and a.peer_gap_pct > config.PEER_TOLERANCE_PCT
     ):
-        a.verdict_hint = "TRUE_OPERATIONAL_OUTLIER
+        a.verdict_hint = "TRUE_OPERATIONAL_OUTLIER"
     else:
         a.verdict_hint = "UNCERTAIN"
     return a
