@@ -32,9 +32,9 @@ VAL_FRAC = 0.20                 # الباقي (20%) test
 USE_LAGS = False                # True = يضيف lag_24 و lag_168 للـ features (انظر الشرح)
 
 # الكشف عن الشذوذ
-Z_THRESHOLD = 3.5               # robust z-score على الخطأ النسبي
+Z_THRESHOLD = 2.5               # robust z-score على الخطأ النسبي
 MIN_DEV_PCT = 15.0              # لازم الانحراف يعدي 15% كمان
-MIN_CONSECUTIVE = 2             # ساعتين ورا بعض على الأقل
+MIN_CONSECUTIVE = 1             # ساعتين ورا بعض على الأقل
 # severity (حسب deviation_percentage) - قرار الفريق
 SEV_HIGH_PCT = 50.0
 SEV_MEDIUM_PCT = 30.0

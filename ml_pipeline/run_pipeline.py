@@ -30,7 +30,7 @@ def run_building(bid, wide, meta, cands, weather):
     # أحسن موديل على الـ validation (من غير seasonal naive لأنه بيعتمد على آخر أسبوع فعلي)
     elig = mt[(mt.split == "val") & (~mt.model.isin(M.BASELINES_FOR_REFERENCE))]
     best = elig.sort_values("MAE").iloc[0]["model"]
-    print(f"best on validation (MAE): {best}")
+    print(f"best ML model on validation (MAE, excluding reference baselines): {best}")
 
     df["expected"] = preds[best]
     med, scale = A.fit_threshold(df["y"].iloc[i1:i2], df["expected"].iloc[i1:i2])
