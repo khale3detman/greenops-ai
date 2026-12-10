@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import plotly.graph_objects as go
 import requests
 import streamlit as st
+import streamlit.components.v1 as components
 
 # 1) عنوان الـ backend (على جهازك دلوقتي، وبعدين هيبقى رابط Render)
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
@@ -72,6 +73,16 @@ theme_css = """
 [data-testid="stMain"] { color: var(--go-text); }
 [data-testid="stVerticalBlock"] > [data-testid="stElementContainer"] { }
 h1, h2, h3 { letter-spacing: -.025em; }
+.go-hook {
+  width: 100%;
+  text-align: center;
+  color: #c7d9e8;
+  font-size: clamp(.92rem, 1.25vw, 1.08rem);
+  font-weight: 500;
+  letter-spacing: .01em;
+  margin: -10px auto 16px;
+  text-shadow: 0 0 12px rgba(56,189,248,.12);
+}
 .go-brand {
   width: 100%;
   text-align: center;
@@ -156,20 +167,20 @@ h1 {
 
 /* Investigation steps: warm orange like the lightning brand mark */
 [class*="st-key-investigation_step_"] {
-  background: linear-gradient(145deg, rgba(112, 57, 18, .38), rgba(65, 39, 25, .82)) !important;
-  border: 1px solid rgba(251, 146, 60, .48) !important;
+  background: linear-gradient(145deg, rgba(255, 183, 115, .19), rgba(133, 75, 35, .34)) !important;
+  border: 1px solid rgba(255, 177, 105, .68) !important;
   border-radius: 15px !important;
   transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease !important;
 }
 [class*="st-key-investigation_step_"] [data-testid="stVerticalBlockBorderWrapper"] {
   background: transparent !important;
-  border-color: rgba(251, 146, 60, .48) !important;
+  border-color: rgba(255, 177, 105, .68) !important;
   border-radius: 15px !important;
 }
 [class*="st-key-investigation_step_"]:hover {
   transform: translateY(-3px);
-  border-color: rgba(253, 186, 116, .95) !important;
-  box-shadow: 0 9px 26px rgba(249, 115, 22, .2), 0 0 15px rgba(251, 146, 60, .13) !important;
+  border-color: rgba(255, 205, 158, 1) !important;
+  box-shadow: 0 9px 26px rgba(249, 145, 65, .22), 0 0 15px rgba(255, 177, 105, .2) !important;
 }
 
 /* Green simulator result tiles */
@@ -370,9 +381,22 @@ def run_analysis(payload, file_rows=None):
     st.session_state.pop("result", None)
     st.session_state["waste_toast_shown"] = False
     st.session_state["file_rows"] = file_rows
+    st.session_state["play_waste_alarm"] = False
     try:
         with st.spinner(tr("Analyzing...", "جاري التحليل...")):
             st.session_state["result"] = analyze(payload)
+        analyzed_result = st.session_state["result"]
+        summary_en = analyzed_result.get("executive_summary_en", "")
+        summary_ar = analyzed_result.get("executive_summary_ar", "")
+        preliminary = (
+            summary_en.startswith("PRELIMINARY ASSESSMENT")
+            or summary_ar.startswith(("تقييم أولي", "تقييم مبدئي"))
+        )
+        if (
+            analyzed_result.get("anomaly_type") == "TRUE_OPERATIONAL_OUTLIER"
+            and not preliminary
+        ):
+            st.session_state["play_waste_alarm"] = True
     except requests.RequestException:
         st.error(tr("Analysis failed. Check the data and try again.",
                     "التحليل فشل. راجع البيانات وجرّب تاني."))
@@ -431,6 +455,10 @@ def read_csv_rows(file):
 # 6) العنوان والواجهة الرئيسية
 st.markdown(
     '<div class="go-brand">⚡ GreenOps AI</div>',
+    unsafe_allow_html=True,
+)
+st.markdown(
+    f'<div class="go-hook">{tr("Turn energy anomalies into evidence-backed actions.", "حوّل أنماط استهلاك الطاقة غير المعتادة إلى قرارات مبنية على الأدلة.")}</div>',
     unsafe_allow_html=True,
 )
 st.markdown(
@@ -540,6 +568,67 @@ if result:
         st.warning(tr("🟡 Preliminary assessment — verify missing evidence.", "🟡 تقييم مبدئي — يجب التحقق من الأدلة الناقصة."))
     elif result["anomaly_type"] == "TRUE_OPERATIONAL_OUTLIER":
         st.error(tr("🔴 Operational waste detected", "🔴 تم اكتشاف هدر في استهلاك الطاقة"))
+        if st.session_state.pop("play_waste_alarm", False):
+            alarm_html = """
+            <div style="font-family:inherit;color:#dce7f5;font-size:13px;">
+              <button id="go-waste-alert"
+                style="border:1px solid #ffb169;border-radius:8px;padding:7px 12px;
+                       background:#392516;color:#ffe0c2;cursor:pointer;">
+                🔊 Play alert
+              </button>
+              <span id="go-waste-alert-status" style="margin-left:8px;">
+                Operational waste alert
+              </span>
+            </div>
+            <script>
+            (() => {
+              let alreadyPlayed = false;
+              function playAlert() {
+                if (alreadyPlayed) return;
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) return;
+                alreadyPlayed = true;
+                const ctx = new AudioCtx();
+                const notes = [660, 880, 660];
+                const start = ctx.currentTime + 0.05;
+                notes.forEach((frequency, index) => {
+                  const oscillator = ctx.createOscillator();
+                  const gain = ctx.createGain();
+                  const begin = start + index * 0.55;
+                  oscillator.type = "sine";
+                  oscillator.frequency.setValueAtTime(frequency, begin);
+                  gain.gain.setValueAtTime(0.0001, begin);
+                  gain.gain.exponentialRampToValueAtTime(0.13, begin + 0.025);
+                  gain.gain.setValueAtTime(0.13, begin + 0.25);
+                  gain.gain.exponentialRampToValueAtTime(0.0001, begin + 0.38);
+                  oscillator.connect(gain);
+                  gain.connect(ctx.destination);
+                  oscillator.start(begin);
+                  oscillator.stop(begin + 0.4);
+                });
+                window.setTimeout(() => ctx.close(), 2300);
+              }
+              const button = document.getElementById("go-waste-alert");
+              const status = document.getElementById("go-waste-alert-status");
+              button.addEventListener("click", () => {
+                try {
+                  alreadyPlayed = false;
+                  playAlert();
+                  status.textContent = "Alert played.";
+                } catch (error) {
+                  status.textContent = "Sound is unavailable in this browser.";
+                }
+              });
+              try {
+                playAlert();
+                status.textContent = "If autoplay is blocked, click Play alert.";
+              } catch (error) {
+                status.textContent = "Click Play alert to enable sound.";
+              }
+            })();
+            </script>
+            """
+            components.html(alarm_html, height=48)
         if not st.session_state.get("waste_toast_shown", False):
             st.toast(tr("Energy waste detected", "تنبيه: تم اكتشاف هدر في استهلاك الطاقة"), icon="⚡")
             st.session_state["waste_toast_shown"] = True
