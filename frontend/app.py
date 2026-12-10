@@ -69,7 +69,10 @@ theme_css = """
     var(--go-bg);
   color: var(--go-text);
 }
-[data-testid="stHeader"] { background: transparent; }
+[data-testid="stHeader"] { background: var(--go-bg) !important; border-bottom: 1px solid var(--go-border); }
+.st-key-top_right_controls [role="radiogroup"] { flex-direction: row !important; flex-wrap: nowrap !important; }
+.st-key-top_right_controls { width: 270px !important; }
+.st-key-top_right_controls label, .st-key-top_right_controls p { white-space: nowrap !important; }
 [data-testid="stMain"] { color: var(--go-text); }
 [data-testid="stVerticalBlock"] > [data-testid="stElementContainer"] { }
 h1, h2, h3 { letter-spacing: -.025em; }
