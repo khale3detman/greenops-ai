@@ -14,9 +14,31 @@ API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
 # 2) إعدادات الصفحة (لازم تكون أول أمر Streamlit)
 st.set_page_config(page_title="GreenOps AI", page_icon="⚡", layout="wide")
 
-# 3) اختيار اللغة من القائمة الجانبية
-language = st.sidebar.radio("Language / اللغة", ["ar", "English"])
-lang = "ar" if language == "ar" else "en"
+# 3) إعدادات الواجهة: اللغة والثيم من أعلى الصفحة
+if "ui_language" not in st.session_state:
+    st.session_state["ui_language"] = "en"
+if "light_mode" not in st.session_state:
+    st.session_state["light_mode"] = False
+
+lang_col, theme_col, _spacer = st.columns([1, 1, 8])
+with lang_col:
+    language = st.selectbox(
+        "Language",
+        ["EN", "AR"],
+        index=0 if st.session_state["ui_language"] == "en" else 1,
+        label_visibility="collapsed",
+        key="language_picker",
+    )
+    st.session_state["ui_language"] = "ar" if language == "AR" else "en"
+with theme_col:
+    light_mode = st.toggle(
+        "☀️ Light mode",
+        value=st.session_state["light_mode"],
+        key="light_mode_toggle",
+    )
+    st.session_state["light_mode"] = light_mode
+
+lang = st.session_state["ui_language"]
 
 
 def tr(en, ar):
@@ -24,7 +46,166 @@ def tr(en, ar):
     return ar if lang == "ar" else en
 
 
-# 4) العربي يتكتب من اليمين للشمال
+# 4) تنسيق الواجهة والثيم والاتجاه
+theme_css = """
+<style>
+:root {
+  --go-bg: #0b1420;
+  --go-panel: #142334;
+  --go-panel-2: #192d40;
+  --go-border: rgba(112, 177, 220, .22);
+  --go-text: #edf6ff;
+  --go-muted: #a9bdcf;
+  --go-blue: #38bdf8;
+  --go-green: #34d399;
+}
+.stApp {
+  background:
+    radial-gradient(ellipse at 82% 7%, rgba(14, 165, 233, .13), transparent 31%),
+    radial-gradient(ellipse at 8% 28%, rgba(16, 185, 129, .06), transparent 28%),
+    var(--go-bg);
+  color: var(--go-text);
+}
+[data-testid="stHeader"] { background: transparent; }
+[data-testid="stMain"] { color: var(--go-text); }
+[data-testid="stVerticalBlock"] > [data-testid="stElementContainer"] { }
+h1, h2, h3 { letter-spacing: -.025em; }
+h1 {
+  color: #eaf7ff !important;
+  text-shadow: 0 0 18px rgba(56,189,248,.38), 0 0 38px rgba(56,189,248,.14);
+}
+[data-testid="stCaptionContainer"] { color: var(--go-muted); }
+div[data-testid="stVerticalBlockBorderWrapper"] {
+  background: linear-gradient(145deg, rgba(23,42,61,.96), rgba(15,29,44,.96));
+  border: 1px solid var(--go-border);
+  border-radius: 16px;
+  transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease;
+}
+div[data-testid="stVerticalBlockBorderWrapper"]:hover {
+  transform: translateY(-3px);
+  border-color: rgba(56,189,248,.62);
+  box-shadow: 0 9px 28px rgba(2,132,199,.12);
+}
+.stButton > button, .stDownloadButton > button {
+  border: 1px solid rgba(56,189,248,.45);
+  border-radius: 10px;
+  color: #f4fbff;
+  background: linear-gradient(105deg, #087eb5, #1764a0);
+  transition: all .2s ease;
+}
+.stButton > button:hover, .stDownloadButton > button:hover {
+  border-color: #7dd3fc;
+  background: linear-gradient(105deg, #0891b2, #2563a8);
+  box-shadow: 0 0 18px rgba(56,189,248,.22);
+  transform: translateY(-1px);
+}
+button[data-baseweb="tab"] { font-weight: 650; }
+button[data-baseweb="tab"][aria-selected="true"] {
+  color: var(--go-blue) !important;
+}
+[data-baseweb="tab-highlight"] {
+  background-color: var(--go-blue) !important;
+  box-shadow: 0 0 10px rgba(56,189,248,.55);
+}
+[data-testid="stFileUploader"] section {
+  border: 1px dashed rgba(56,189,248,.55);
+  border-radius: 14px;
+  background: rgba(20,42,61,.48);
+}
+.go-hero {
+  position: relative; overflow: hidden; min-height: 150px;
+  padding: 24px 30px; margin: 8px 0 22px;
+  border: 1px solid rgba(56,189,248,.2); border-radius: 20px;
+  background: linear-gradient(110deg, rgba(17,38,57,.95), rgba(13,28,44,.78));
+}
+.go-hero:before, .go-hero:after {
+  content: ""; position: absolute; border-radius: 50%; pointer-events: none;
+  filter: blur(22px); animation: go-pulse 4.5s ease-in-out infinite;
+}
+.go-hero:before {
+  width: 190px; height: 190px; right: 11%; top: -80px;
+  background: rgba(14,165,233,.22);
+}
+.go-hero:after {
+  width: 130px; height: 130px; right: 25%; bottom: -85px;
+  background: rgba(16,185,129,.13); animation-delay: 1.2s;
+}
+.go-hero-inner {
+  position: relative; z-index: 1; display: flex;
+  align-items: center; justify-content: space-between; gap: 20px;
+}
+.go-hero-copy { max-width: 760px; }
+.go-hero-kicker {
+  color: #7dd3fc; font-size: .78rem; font-weight: 700;
+  letter-spacing: .14em; text-transform: uppercase; margin-bottom: 8px;
+}
+.go-hero-title { color: #f0f9ff; font-size: clamp(1.25rem, 2.4vw, 2rem); font-weight: 750; }
+.go-hero-sub { color: #b6c9d9; margin-top: 7px; font-size: .96rem; }
+.go-bolt {
+  color: #7dd3fc; font-size: 5rem; line-height: 1;
+  text-shadow: 0 0 9px #38bdf8, 0 0 24px rgba(56,189,248,.9), 0 0 52px rgba(14,165,233,.55);
+  animation: go-bolt-pulse 2.8s ease-in-out infinite;
+}
+.go-particles {
+  position: absolute; inset: 0; pointer-events: none; opacity: .55;
+  background-image:
+    radial-gradient(2px 2px at 72% 28%, #7dd3fc 55%, transparent 60%),
+    radial-gradient(2px 2px at 82% 70%, #38bdf8 55%, transparent 60%),
+    radial-gradient(1.5px 1.5px at 92% 42%, #a5f3fc 55%, transparent 60%),
+    radial-gradient(2px 2px at 62% 78%, #34d399 55%, transparent 60%);
+  animation: go-drift 8s linear infinite alternate;
+}
+.go-status {
+  display: inline-flex; align-items: center; gap: 8px;
+  color: #a7f3d0; font-size: .78rem; margin-top: 13px;
+}
+.go-status-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: #34d399;
+  box-shadow: 0 0 10px #34d399; animation: go-status-pulse 1.8s infinite;
+}
+@keyframes go-pulse { 0%,100% { transform: scale(.92); opacity:.65; } 50% { transform:scale(1.08); opacity:1; } }
+@keyframes go-bolt-pulse { 0%,100% { transform:scale(1); opacity:.82; } 50% { transform:scale(1.07); opacity:1; } }
+@keyframes go-drift { from { transform:translateX(-7px); } to { transform:translateX(9px); } }
+@keyframes go-status-pulse { 0%,100% { opacity:1; } 50% { opacity:.42; } }
+</style>
+"""
+
+if st.session_state["light_mode"]:
+    theme_css = theme_css.replace(
+        "--go-bg: #0b1420;", "--go-bg: #eef5fa;"
+    ).replace(
+        "--go-panel: #142334;", "--go-panel: #ffffff;"
+    ).replace(
+        "--go-panel-2: #192d40;", "--go-panel-2: #f5f9fc;"
+    ).replace(
+        "--go-border: rgba(112, 177, 220, .22);", "--go-border: rgba(45, 105, 145, .22);"
+    ).replace(
+        "--go-text: #edf6ff;", "--go-text: #172b3d;"
+    ).replace(
+        "--go-muted: #a9bdcf;", "--go-muted: #526b80;"
+    ).replace(
+        ".stApp {", ".stApp {"
+    ).replace(
+        "background:\n    radial-gradient(ellipse at 82% 7%, rgba(14, 165, 233, .13), transparent 31%),\n    radial-gradient(ellipse at 8% 28%, rgba(16, 185, 129, .06), transparent 28%),\n    var(--go-bg);",
+        "background: radial-gradient(ellipse at 82% 7%, rgba(14,165,233,.09), transparent 31%), var(--go-bg);"
+    ).replace(
+        "color: #eaf7ff !important;", "color: #12334a !important;"
+    ).replace(
+        "background: linear-gradient(145deg, rgba(23,42,61,.96), rgba(15,29,44,.96));",
+        "background: linear-gradient(145deg, rgba(255,255,255,.98), rgba(241,248,252,.98));"
+    ).replace(
+        "color: #f4fbff;", "color: #ffffff;"
+    ).replace(
+        "background: linear-gradient(110deg, rgba(17,38,57,.95), rgba(13,28,44,.78));",
+        "background: linear-gradient(110deg, #e3f3fb, #f2f8fc);"
+    ).replace(
+        "color: #f0f9ff;", "color: #12334a;"
+    ).replace(
+        "color: #b6c9d9;", "color: #486477;"
+    )
+
+st.markdown(theme_css, unsafe_allow_html=True)
+
 if lang == "ar":
     st.markdown(
         "<style>[data-testid='stMain'] {direction: rtl; text-align: right;}"
@@ -64,6 +245,7 @@ def run_analysis(payload, file_rows=None):
     # file_rows = صفوف الملف المرفوع (None لو سيناريو جاهز)
     """يشغّل التحليل ويحفظ النتيجة عشان متتمسحش لما اللغة تتغير."""
     st.session_state.pop("result", None)
+    st.session_state["waste_toast_shown"] = False
     st.session_state["file_rows"] = file_rows
     try:
         with st.spinner(tr("Analyzing...", "جاري التحليل...")):
@@ -123,8 +305,32 @@ def read_csv_rows(file):
     return rows
 
 
-# 6) العنوان
-st.title("⚡ GreenOps AI")
+# 6) العنوان والواجهة الرئيسية
+st.markdown(
+    f"""
+    <section class="go-hero">
+      <div class="go-particles"></div>
+      <div class="go-hero-inner">
+        <div class="go-hero-copy">
+          <div class="go-hero-kicker">BUILDING ENERGY INTELLIGENCE</div>
+          <div class="go-hero-title">{tr("Smarter energy decisions start with better evidence",
+                                         "قرارات طاقة أذكى تبدأ بفهم أدق للاستهلاك")}</div>
+          <div class="go-hero-sub">{tr("AI-powered insights to detect unusual building energy consumption.",
+                                       "رؤى ذكية لاكتشاف أنماط استهلاك الطاقة غير المعتادة في المباني.")}</div>
+          <div class="go-status"><span class="go-status-dot"></span>{tr("AI analysis workspace", "مساحة تحليل الطاقة بالذكاء الاصطناعي")}</div>
+        </div>
+        <div class="go-bolt" aria-hidden="true">⚡</div>
+      </div>
+    </section>
+    """,
+    unsafe_allow_html=True,
+)
+st.markdown(
+    '<div style="font-size:1.65rem;font-weight:800;letter-spacing:-.03em;'
+    'color:#7dd3fc;text-shadow:0 0 14px rgba(56,189,248,.55);margin:0 0 2px;">'
+    '⚡ GreenOps AI</div>',
+    unsafe_allow_html=True,
+)
 st.caption(tr("Evidence-based building energy intelligence",
               "نظام ذكي لتحليل استهلاك الطاقة في المباني بالأدلة"))
 
@@ -138,28 +344,49 @@ except requests.RequestException:
     st.stop()
 
 # 8) تبويبين: سيناريوهات جاهزة، أو رفع ملف CSV
-scenarios_tab, upload_tab = st.tabs([tr("Ready scenarios", "سيناريوهات جاهزة"),
-                                     tr("Upload CSV", "رفع ملف CSV")])
+scenarios_tab, upload_tab = st.tabs([
+    tr("📊 Ready Scenarios", "📊 السيناريوهات الجاهزة"),
+    tr("📁 Upload Dataset", "📁 رفع البيانات"),
+])
 
 with scenarios_tab:
-    st.subheader(tr("Choose a scenario", "اختار سيناريو"))
+    st.subheader(tr("Energy Anomaly Scenarios", "سيناريوهات استهلاك الطاقة"))
+    st.caption(tr("Explore real examples and understand what is happening in each building.",
+                  "استكشف أمثلة واقعية وافهم نمط استهلاك الطاقة في كل مبنى."))
     columns = st.columns(2)
     for index, scenario in enumerate(scenarios):
         with columns[index % 2]:
             with st.container(border=True):
-                st.markdown(f"**{scenario[f'title_{lang}']}**")
+                st.markdown(
+                    f"<div style='display:inline-block;padding:4px 10px;border-radius:20px;"
+                    f"background:rgba(56,189,248,.12);color:#7dd3fc;font-size:.76rem;"
+                    f"font-weight:700;margin-bottom:9px;'>"
+                    f"{tr('SCENARIO', 'السيناريو')} {index + 1:02d}</div>",
+                    unsafe_allow_html=True,
+                )
+                st.markdown(f"### {scenario[f'title_{lang}']}")
                 st.write(scenario[f"description_{lang}"])
-                if st.button(tr("Analyze", "حلّل"), key=scenario["scenario_id"]):
+                if st.button(
+                    tr("⚡ Analyze scenario", "⚡ تحليل السيناريو"),
+                    key=scenario["scenario_id"],
+                    use_container_width=True,
+                ):
                     run_analysis({"scenario_id": scenario["scenario_id"]})
 
 with upload_tab:
-    st.write(tr("Each row is one reading to investigate. The expected value is taken from the file "
-                "(it should come from the ML model). Start from the sample file.",
-                "كل صف في الملف هو قراءة محتاجة تحقيق. القيمة المتوقعة بتتاخد من الملف "
-                "(المفروض تكون طالعة من موديل ML). ابدأ من الملف النموذجي."))
-    st.download_button(tr("Download sample file", "حمّل ملف نموذجي"), SAMPLE_CSV,
-                       file_name="greenops_sample.csv", mime="text/csv")
-    uploaded = st.file_uploader(tr("Choose a CSV file", "اختار ملف CSV"), type="csv")
+    st.subheader(tr("Upload your energy data", "ارفع بيانات استهلاك الطاقة"))
+    st.write(tr("Upload a CSV file to investigate energy readings. You can use the sample file to see the required format.",
+                "ارفع ملف CSV لفحص قراءات استهلاك الطاقة. تقدر تبدأ بالملف النموذجي لمعرفة شكل البيانات المطلوبة."))
+    st.download_button(
+        tr("⬇ Download sample CSV", "⬇ تحميل ملف CSV نموذجي"),
+        SAMPLE_CSV, file_name="greenops_sample.csv", mime="text/csv",
+    )
+    uploaded = st.file_uploader(
+        tr("Drop your CSV file here or browse", "اسحب ملف CSV هنا أو اختره من جهازك"),
+        type="csv",
+        help=tr("Use a CSV file with the required energy-reading columns.",
+                "استخدم ملف CSV يحتوي على أعمدة قراءات الطاقة المطلوبة."),
+    )
     # لو الملف اتغير أو اتشال، نمسح أي نتيجة قديمة
     file_id = uploaded.getvalue() if uploaded else None
     if file_id != st.session_state.get("file_id"):
@@ -191,7 +418,10 @@ if result:
     if is_preliminary:
         st.warning(tr("🟡 Preliminary assessment — verify missing evidence.", "🟡 تقييم مبدئي — يجب التحقق من الأدلة الناقصة."))
     elif result["anomaly_type"] == "TRUE_OPERATIONAL_OUTLIER":
-        st.error(tr("🔴 Operational waste detected", "🔴 هدر تشغيلي شاذ"))
+        st.error(tr("🔴 Operational waste detected", "🔴 تم اكتشاف هدر في استهلاك الطاقة"))
+        if not st.session_state.get("waste_toast_shown", False):
+            st.toast(tr("Energy waste detected", "تنبيه: تم اكتشاف هدر في استهلاك الطاقة"), icon="⚡")
+            st.session_state["waste_toast_shown"] = True
     else:
         st.success(tr("🟢 Justified seasonal peak (no false alarm)",
                       "🟢 ذروة موسمية مبررة (مفيش إنذار كاذب)"))
@@ -233,35 +463,47 @@ if result:
     expected = [r["expected_kwh"] for r in readings]
 
     chart = go.Figure()
-    if file_rows:
-        # قراءات الملف ممكن تكون في أيام متباعدة، فالأعمدة أوضح من الخط
-        fade = [1.0 if r["timestamp"] == detection["timestamp"] else 0.35 for r in readings]
-        chart.add_trace(go.Bar(x=labels, y=actual, name=tr("Actual", "الفعلي"),
-                               marker=dict(opacity=fade), text=actual, textposition="outside"))
-        chart.add_trace(go.Bar(x=labels, y=expected, name=tr("Expected", "المتوقع"),
-                               marker=dict(opacity=fade), text=expected, textposition="outside"))
-    else:
-        chart.add_trace(go.Scatter(x=labels, y=actual, mode="lines+markers",
-                                   name=tr("Actual", "الفعلي")))
-        chart.add_trace(go.Scatter(x=labels, y=expected, mode="lines+markers",
-                                   name=tr("Expected", "المتوقع"), line=dict(dash="dash")))
-        is_waste = result["anomaly_type"] == "TRUE_OPERATIONAL_OUTLIER"
-        point_name = (
-            tr("Preliminary point", "نقطة مبدئية") if is_preliminary
-            else (tr("Anomaly", "نقطة الشذوذ") if is_waste else tr("Checked point", "النقطة المفحوصة"))
-        )
-        point_color = "orange" if is_preliminary else ("red" if is_waste else "green")
-        chart.add_trace(go.Scatter(
-            x=[short_time(detection["timestamp"])],
-            y=[detection["actual_kwh"]],
-            mode="markers",
-            name=point_name,
-            marker=dict(size=18, color=point_color, symbol="circle-open",
-                        line=dict(width=4)),
-        ))
-    chart.update_layout(yaxis_title="kWh", xaxis_type="category",
-                        legend=dict(orientation="h", y=1.15))
-    st.plotly_chart(chart)
+    # نفس نوع الرسم الخطي في السيناريوهات الجاهزة والملفات المرفوعة.
+    # تمييز القراءة محل التحليل يظل واضحًا دون تغيير أي قيمة من البيانات.
+    chart.add_trace(go.Scatter(
+        x=labels, y=actual, mode="lines+markers",
+        name=tr("Actual consumption", "الاستهلاك الفعلي"),
+        line=dict(width=3, color="#38bdf8"),
+        marker=dict(size=7),
+    ))
+    chart.add_trace(go.Scatter(
+        x=labels, y=expected, mode="lines+markers",
+        name=tr("Expected consumption", "الاستهلاك المتوقع"),
+        line=dict(width=2, dash="dash", color="#34d399"),
+        marker=dict(size=6),
+    ))
+    is_waste = result["anomaly_type"] == "TRUE_OPERATIONAL_OUTLIER"
+    point_name = (
+        tr("Preliminary point", "نقطة مبدئية") if is_preliminary
+        else (tr("Anomaly", "نقطة الهدر") if is_waste else tr("Checked point", "النقطة المفحوصة"))
+    )
+    point_color = "orange" if is_preliminary else ("#fb7185" if is_waste else "#34d399")
+    chart.add_trace(go.Scatter(
+        x=[short_time(detection["timestamp"])],
+        y=[detection["actual_kwh"]],
+        mode="markers",
+        name=point_name,
+        marker=dict(size=17, color=point_color, symbol="circle-open",
+                    line=dict(width=4)),
+    ))
+    chart.update_layout(
+        yaxis_title="kWh",
+        xaxis_type="category",
+        hovermode="x unified",
+        legend=dict(orientation="h", y=1.15),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#dceaf5" if not st.session_state["light_mode"] else "#20384b"),
+        margin=dict(l=18, r=18, t=35, b=18),
+        xaxis=dict(showgrid=False, zeroline=False),
+        yaxis=dict(gridcolor="rgba(148,163,184,.16)", zeroline=False),
+    )
+    st.plotly_chart(chart, use_container_width=True)
     if file_rows:
         st.caption(tr("Chart drawn from the uploaded file only. Weather and peer comparison come from the system database.",
                       "الرسم من الملف المرفوع بس. الطقس ومقارنة المباني المثيلة جايين من داتابيز النظام."))
@@ -334,3 +576,11 @@ if result:
             f"التعريفة المفترضة {params['tariff_rate']} للكيلوواط/ساعة ومعامل الانبعاثات "
             f"{params['co2_factor']} كجم (مدخلات للسيناريو، مش قيم رسمية لمصر).",
         ))
+
+
+# رسالة الاستدامة: توضيح ارتباط هدف المشروع بكفاءة الطاقة ورؤية مصر 2030
+st.divider()
+st.caption(tr(
+    "GreenOps AI supports more informed energy use and operational efficiency — goals aligned with Egypt Vision 2030.",
+    "يساعد GreenOps AI على رفع كفاءة استخدام الطاقة واتخاذ قرارات تشغيلية أفضل، بما يتماشى مع توجهات رؤية مصر 2030 للاستدامة وكفاءة الموارد."
+))
