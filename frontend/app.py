@@ -458,7 +458,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 st.markdown(
-    f'<div class="go-hook">{tr("Turn energy anomalies into evidence-backed actions.", "حوّل أنماط استهلاك الطاقة غير المعتادة إلى قرارات مبنية على الأدلة.")}</div>',
+    f'<div class="go-hook">{tr("Discover energy waste before it becomes a cost.","اكتشف هدر الطاقة قبل أن يتحول إلى تكلفة.")}</div>',
     unsafe_allow_html=True,
 )
 st.markdown(
