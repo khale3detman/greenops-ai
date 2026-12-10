@@ -1,4 +1,5 @@
-﻿"""
+import html
+"""
 Standalone Alert System for GreenOps AI.
 Reads Backend & Agent verdicts directly without recalculating or altering numbers.
 """
@@ -181,15 +182,16 @@ def render_alert(analysis_result: dict, lang: str = "en") -> None:
     findings = evidence.get(f"confirmed_findings_{lang}", [])[:3]
     explanations = evidence.get(f"possible_explanations_{lang}", [])
     recs = sorted(analysis_result.get("recommendations", []), key=lambda r: r.get("priority", 1))
-    top_action = recs[0].get(f"action_{lang}", "") if recs else ""
+    top_action = html.escape(str(recs[0].get(f"action_{lang}", ""))) if recs else ""
 
-    building_label = _short_building_name(det.get("building_id", "Unknown"))
-    time_label = _format_timestamp(det.get("timestamp", ""))
+    building_label = html.escape(str(_short_building_name(det.get("building_id", "Unknown"))))
+    time_label = html.escape(str(_format_timestamp(det.get("timestamp", ""))))
     dev_val = det.get("deviation_percentage", 0)
-    dev_label = f"{dev_val:+}%"
+    dev_label = html.escape(f"{dev_val:+}%")
 
-    why_text = explanations[0] if explanations else analysis_result.get(f"executive_summary_{lang}", "")
-    evidence_bullets = "".join(f"<li>{item}</li>" for item in findings)
+    why_raw = explanations[0] if explanations else analysis_result.get(f"executive_summary_{lang}", "")
+    why_text = html.escape(str(why_raw))
+    evidence_bullets = "".join(f"<li>{html.escape(str(item))}</li>" for item in findings)
 
     if lang == "ar":
         labels = {

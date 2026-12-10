@@ -347,3 +347,5 @@ if result:
             f"التعريفة المفترضة {params['tariff_rate']} للكيلوواط/ساعة ومعامل الانبعاثات "
             f"{params['co2_factor']} كجم (مدخلات للسيناريو، مش قيم رسمية لمصر).",
         ))
+
+render_alert_sidebar(lang=lang)
