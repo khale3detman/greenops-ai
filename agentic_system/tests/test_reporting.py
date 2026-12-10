@@ -80,7 +80,8 @@ def test_llm_cannot_change_factual_fields():
 
 def test_evidence_lists_are_aligned_and_recommendations_sorted():
     r = reporting.generate_report(*_inputs(), llm=FakeLLM())
-    assert len(r.evidence.confirmed_findings_en) == len(r.evidence.confirmed_findings_ar) == 1
+    assert len(r.evidence.confirmed_findings_ar)>0
+    assert len(r.evidence.confirmed_findings_en)==len(r.evidence.confirmed_findings_ar)
     assert len(r.evidence.possible_explanations_en) == len(r.evidence.possible_explanations_ar) == 1
     assert [x.priority for x in r.recommendations] == [1, 2]
 

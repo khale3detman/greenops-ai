@@ -89,51 +89,124 @@ def _align(en: List[str], ar: List[str]) -> Tuple[List[str], List[str]]:
     return en[:n], ar[:n]
 
 
-def finalize(raw: GreenOpsAnalysisResponse, ml: MLAnomalyOutput, steps: List[InvestigationStep],
-             peer: PeerBenchmarkResult, a: EvidenceAnalysis) -> GreenOpsAnalysisResponse:
-    """Overwrite factual fields, repair the evidence lists, and validate the final object."""
-    ev = raw.evidence
-    c_en, c_ar = _align(ev.confirmed_findings_en, ev.confirmed_findings_ar)
-    p_en, p_ar = _align(ev.possible_explanations_en, ev.possible_explanations_ar)
-    if not c_en:                                   # never return an empty confirmed section
-        c_en, c_ar = a.facts_en, a.facts_ar
-    recs: List[ActionRecommendation] = sorted(raw.recommendations, key=lambda r: r.priority)
+
+
+
+def finalize(
+    raw: GreenOpsAnalysisResponse,
+    ml: MLAnomalyOutput,
+    steps: List[InvestigationStep],
+    peer: PeerBenchmarkResult,
+    a: EvidenceAnalysis,
+) -> GreenOpsAnalysisResponse:
+    """Finalize the report using deterministic facts and LLM classification."""
+
+    # Confirmed findings must come from deterministic Python analysis.
+    confirmed_en = list(a.facts_en)
+    confirmed_ar = list(a.facts_ar)
+
+    # Possible explanations remain LLM-generated hypotheses.
+    possible_en, possible_ar = _align(
+        raw.evidence.possible_explanations_en,
+        raw.evidence.possible_explanations_ar,
+    )
+
+    # The LLM makes the final classification after reviewing verified evidence.
+    final_anomaly_type = raw.anomaly_type
+
+    # Sort recommendations: priority 1 is the highest.
+    recommendations: List[ActionRecommendation] = sorted(
+        raw.recommendations,
+        key=lambda item: item.priority,
+    )
 
     data = raw.model_dump()
+
     data.update(
         scenario_id=f"custom_{ml.building_id}_{ml.timestamp}",
         from_cache=False,
+        anomaly_type=final_anomaly_type,
         ml_detection=ml.model_dump(),
-        investigation_steps=[s.model_dump() for s in steps],
+        investigation_steps=[
+            step.model_dump() for step in steps
+        ],
         peer_benchmark=peer.model_dump(),
         evidence=EvidenceReport(
-            confirmed_findings_en=c_en, confirmed_findings_ar=c_ar,
-            possible_explanations_en=p_en, possible_explanations_ar=p_ar).model_dump(),
-        recommendations=[r.model_dump() for r in recs],
-        simulator_params=build_simulator(ml, raw.anomaly_type).model_dump(),
+            confirmed_findings_en=confirmed_en,
+            confirmed_findings_ar=confirmed_ar,
+            possible_explanations_en=possible_en,
+            possible_explanations_ar=possible_ar,
+        ).model_dump(),
+        recommendations=[
+            item.model_dump() for item in recommendations
+        ],
+        simulator_params=build_simulator(
+            ml,
+            final_anomaly_type,
+        ).model_dump(),
     )
+
     return GreenOpsAnalysisResponse.model_validate(data)
 
 
-def generate_report(ml: MLAnomalyOutput, steps: List[InvestigationStep], peer: PeerBenchmarkResult,
-                    a: EvidenceAnalysis, llm=None) -> GreenOpsAnalysisResponse:
-    """One structured LLM call (+1 retry if the output is malformed)."""
+def generate_report(
+    ml: MLAnomalyOutput,
+    steps: List[InvestigationStep],
+    peer: PeerBenchmarkResult,
+    a: EvidenceAnalysis,
+    llm=None,
+) -> GreenOpsAnalysisResponse:
+    """Generate one structured report with controlled retries."""
+
     llm = llm or config.get_llm()
     structured = llm.with_structured_output(GreenOpsAnalysisResponse)
-    messages = [("system", SYSTEM_PROMPT), ("human", build_payload(ml, steps, peer, a))]
-    last_error: Exception = RuntimeError("LLM returned no structured output")
+
+    messages = [
+        ("system", SYSTEM_PROMPT),
+        ("human", build_payload(ml, steps, peer, a)),
+    ]
+
+    last_error = RuntimeError(
+        "LLM returned no structured output"
+    )
+
+    raw = None
+
     for attempt in range(1, config.LLM_MAX_ATTEMPTS + 1):
         try:
-            raw = structured.invoke(messages)
-            if raw is None:
-                raise ValueError("structured output was empty")
-            if not isinstance(raw, GreenOpsAnalysisResponse):
-                raw = GreenOpsAnalysisResponse.model_validate(raw)
-            return finalize(raw, ml, steps, peer, a)
-        except Exception as exc:  # noqa: BLE001
+            candidate = structured.invoke(messages)
+
+            if candidate is None:
+                raise ValueError("Structured output was empty")
+
+            if not isinstance(candidate, GreenOpsAnalysisResponse):
+                candidate = GreenOpsAnalysisResponse.model_validate(
+                    candidate
+                )
+
+            raw = candidate
+            break
+
+        except Exception as exc:
             last_error = exc
-            logger.warning("Report generation attempt %d failed: %s", attempt, exc)
-    raise last_error     # backend/main.py catches this and uses its deterministic fallback
+
+            logger.warning(
+                "Report generation attempt %d/%d failed: %s",
+                attempt,
+                config.LLM_MAX_ATTEMPTS,
+                exc,
+            )
+
+    if raw is None:
+        logger.error(
+            "Report generation failed after %d attempts",
+            config.LLM_MAX_ATTEMPTS,
+        )
+        raise last_error
+
+    # Finalization is deterministic; do not retry it as an LLM request.
+    return finalize(raw, ml, steps, peer, a)
+
 
 
 def reporting_node(state: GreenOpsState) -> GreenOpsState:
