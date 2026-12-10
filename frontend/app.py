@@ -21,12 +21,12 @@ st.set_page_config(page_title="GreenOps AI", page_icon="⚡", layout="wide")
 
 # 3) ?????? ????? ?? ??????? ???????? (????? ?????? ?? ?????? ???? ?? ????)
 language = st.sidebar.radio(
-    "Language / ?????",
-    ["???????", "English"],
+    "Language / اللغة",
+    ["العربية", "English"],
     horizontal=True,
     key="fixed_lang_toggle",
 )
-lang = "ar" if language == "???????" else "en"
+lang = "ar" if language == "العربية" else "en"
 
 
 def tr(en, ar):
@@ -209,7 +209,7 @@ if result:
     render_alert(result, lang=lang)
     summary_en = result.get("executive_summary_en", "")
     summary_ar = result.get("executive_summary_ar", "")
-    is_preliminary = summary_en.startswith("PRELIMINARY ASSESSMENT") or summary_ar.startswith(("????? ????", "????? ?????"))
+    is_preliminary = summary_en.startswith("PRELIMINARY ASSESSMENT") or summary_ar.startswith(("تقييم مبدئي", "تقييم أولي"))
 
     detection = result["ml_detection"]
     col1, col2, col3 = st.columns(3)
