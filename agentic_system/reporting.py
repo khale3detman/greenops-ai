@@ -142,6 +142,111 @@ def _align(
     n = min(len(en), len(ar))
     return en[:n], ar[:n]
 
+def build_verified_report_text(
+    ml: MLAnomalyOutput,
+    a: EvidenceAnalysis,
+    anomaly_type: str,
+):
+    """Build report text and recommendations from verified Python evidence."""
+
+    if anomaly_type == "TRUE_OPERATIONAL_OUTLIER":
+
+        summary_en = (
+            "TRUE OPERATIONAL OUTLIER: The available weather and "
+            "qualified peer evidence indicate an isolated consumption deviation. "
+            "Further operational inspection is recommended."
+        )
+
+        summary_ar = (
+            "هدر تشغيلي محتمل: تشير بيانات الطقس والمقارنة الموثوقة "
+            "بالمباني المثيلة إلى انحراف منفصل في استهلاك المبنى. "
+            "يوصى بإجراء فحص تشغيلي إضافي."
+        )
+
+        recommendations = [
+            ActionRecommendation(
+                priority=1,
+                action_en="Inspect the building's major electrical loads and operating schedules.",
+                action_ar="افحص الأحمال الكهربائية الرئيسية وجداول تشغيل المبنى.",
+                expected_impact_en="May help identify the source of excess consumption. Savings are not guaranteed.",
+                expected_impact_ar="قد يساعد في تحديد مصدر الاستهلاك الزائد، دون ضمان تحقيق توفير."
+            ),
+            ActionRecommendation(
+                priority=2,
+                action_en="Review HVAC and equipment operating schedules.",
+                action_ar="راجع جداول تشغيل التكييف والمعدات.",
+                expected_impact_en="May identify unnecessary operating hours.",
+                expected_impact_ar="قد يساعد في تحديد ساعات التشغيل غير الضرورية."
+            )
+        ]
+
+    else:
+        summary_en = (
+            "SEASONAL PEAK: Available evidence supports a weather-related "
+            "or peer-aligned consumption increase. Continue monitoring "
+            "before considering corrective action."
+        )
+
+        summary_ar = (
+            "ذروة موسمية: تدعم الأدلة المتاحة وجود زيادة مرتبطة بالطقس "
+            "أو متوافقة مع المباني المثيلة. يوصى باستمرار المراقبة "
+            "قبل اتخاذ إجراءات تصحيحية."
+        )
+
+        recommendations = [
+            ActionRecommendation(
+                priority=1,
+                action_en="Continue monitoring consumption during comparable conditions.",
+                action_ar="استمر في مراقبة الاستهلاك خلال الظروف المماثلة.",
+                expected_impact_en="Monitoring helps verify whether the increase is temporary.",
+                expected_impact_ar="تساعد المراقبة في التحقق مما إذا كانت الزيادة مؤقتة."
+            )
+        ]
+
+    possible_en = []
+    possible_ar = []
+
+    if a.sudden_jump:
+        possible_en.append(
+            "A sudden increase compared with the previous available reading "
+            "may indicate a change in building operation."
+        )
+        possible_ar.append(
+            "قد تشير الزيادة المفاجئة مقارنة بآخر قراءة متاحة "
+            "إلى تغير في تشغيل المبنى."
+        )
+
+    if a.extreme_weather:
+        possible_en.append(
+            "Extreme outdoor temperature may have contributed to the increase."
+        )
+        possible_ar.append(
+            "قد تكون درجة الحرارة الخارجية المتطرفة ساهمت في الزيادة."
+        )
+
+    if a.missing_evidence:
+        possible_en.append(
+            "Some evidence is unavailable; the assessment has limitations."
+        )
+        possible_ar.append(
+            "بعض الأدلة غير متاحة؛ لذلك توجد قيود على التقييم."
+        )
+
+    if not possible_en:
+        possible_en.append(
+            "No additional cause has been confirmed by the available evidence."
+        )
+        possible_ar.append(
+            "لم يتم تأكيد سبب إضافي باستخدام الأدلة المتاحة."
+        )
+
+    return {
+        "summary_en": summary_en,
+        "summary_ar": summary_ar,
+        "recommendations": recommendations,
+        "possible_en": possible_en,
+        "possible_ar": possible_ar,
+    }
 
 def finalize(
     raw: GreenOpsAnalysisResponse,
@@ -157,13 +262,10 @@ def finalize(
     confirmed_ar = list(a.facts_ar)
 
     # Possible explanations remain LLM-generated hypotheses.
-    possible_en, possible_ar = _align(
-        raw.evidence.possible_explanations_en,
-        raw.evidence.possible_explanations_ar,
-    )
-
-    summary_en = raw.executive_summary_en
-    summary_ar = raw.executive_summary_ar
+    possible_en = verified_report["possible_en"]
+    possible_ar = verified_report["possible_ar"]
+    summary_en = verified_report["summary_en"]
+    summary_ar = verified_report["summary_ar"]
 
     # Preserve uncertainty caveats when evidence is incomplete.
     if a.verdict_hint == "UNCERTAIN":
@@ -196,13 +298,25 @@ def finalize(
             summary_ar = PRELIM_AR + summary_ar
 
     # Keep the final classification produced by the reporting LLM.
-    final_anomaly_type = raw.anomaly_type
+    if a.verdict_hint == "TRUE_OPERATIONAL_OUTLIER":
+        final_anomaly_type = "TRUE_OPERATIONAL_OUTLIER"
 
-    recommendations: List[ActionRecommendation] = sorted(
-        raw.recommendations,
-        key=lambda item: item.priority,
+    elif a.verdict_hint == "SEASONAL_PEAK":
+        final_anomaly_type = "SEASONAL_PEAK"
+
+    else:
+        # The current API schema cannot represent an inconclusive result.
+        # Do not silently convert uncertainty into confirmed operational waste.
+        raise ValueError(
+            "Evidence is inconclusive. The API schema must support INCONCLUSIVE."
+        )
+    verified_report = build_verified_report_text(
+        ml,
+        a,
+        final_anomaly_type
     )
 
+    recommendations = verified_report["recommendations"]
     # Start from the structured LLM output, then overwrite factual fields.
     data = raw.model_dump()
 
