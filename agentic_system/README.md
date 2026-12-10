@@ -1,6 +1,6 @@
-# GreenOps AI: Agentic System
+﻿# GreenOps AI: Agentic System
 
-LangGraph pipeline that takes an ML anomaly detection and returns a full bilingual (Arabic / English) analysis: it decides whether the excess consumption is real operational waste or a justified seasonal peak.
+LangGraph pipeline that takes an ML anomaly detection and returns a full bilingual (Arabic / English) analysis: it decides whether the excess consumption is a probable operational outlier, a justified seasonal peak, or uncertain due to incomplete evidence.
 
 ```python
 from agentic_system.workflow import run_greenops_pipeline
@@ -37,11 +37,11 @@ Tools (`tools.py`) are thin LangChain `@tool` wrappers over `backend/db_tools.py
 
 ### Evidence analysis
 
-Only statements supported by data become verified facts (the ML finding, time of day, change vs. the previous reading, outdoor temperature, peer comparison). The rule-based hint:
+Only statements supported by data become verified facts (the ML finding, time of day, change vs. the previous reading, outdoor temperature, peer comparison). The rule-based hint (`verdict_hint`) follows conservative evidence rules:
 
-- `SEASONAL_PEAK`: deviation moves with peer buildings and (weather is extreme or the deviation is minor).
-- `TRUE_OPERATIONAL_OUTLIER`: deviation is isolated above peers and not explained by weather.
-- `UNCERTAIN`: anything else (including missing evidence).
+- `SEASONAL_PEAK`: outdoor temperature is **known and extreme**, and either the deviation is minor (`< MINOR_DEVIATION_PCT`) or qualified peer buildings (`>= 2` with `MODERATE`/`HIGH` evidence strength) move in line with the target building.
+- `TRUE_OPERATIONAL_OUTLIER`: outdoor temperature is **known and non-extreme**, qualified peer buildings (`>= 2` with `MODERATE`/`HIGH` evidence strength) are available, and the target building's deviation sits well above the peer average (`peer_gap_pct > PEER_TOLERANCE_PCT`).
+- `UNCERTAIN`: missing or low-confidence evidence (including missing weather logs or insufficient peer buildings) or ambiguous cases — surfaced in the dashboard as a **`PRELIMINARY ASSESSMENT`** caution banner so operators verify missing logs before dispatching maintenance.
 
 Thresholds are in `config.py` and mirror `backend/main.py`.
 
@@ -51,7 +51,7 @@ Exactly one structured LLM call. The model receives the verified facts, the hint
 
 - `confirmed_findings_*`: only statements backed by the verified facts.
 - `possible_explanations_*`: hedged hypotheses, never presented as proven.
-- Executive summaries, and 1 to 3 prioritized recommendations (monitoring only for `SEASONAL_PEAK`).
+- Executive summaries, and 1 to 3 prioritized recommendations (monitoring only for `SEASONAL_PEAK`, verification-first for `UNCERTAIN` / `PRELIMINARY ASSESSMENT`).
 
 After the call, `finalize()` overwrites every factual field (`ml_detection`, `investigation_steps`, `peer_benchmark`, `simulator_params`, ids) from deterministic data, aligns the Arabic and English lists item by item, and validates the final `GreenOpsAnalysisResponse`. The model can never change a number.
 

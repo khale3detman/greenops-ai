@@ -2,7 +2,7 @@
 
 **Submission for AOU AI Summit 2026** | Faculty of Computer Studies, Arab Open University (Egypt Branch)
 
-GreenOps AI eliminates false-positive energy alerts in smart buildings by combining **Machine Learning load forecasting** with an **Agentic AI Investigator (LangGraph + Gemini)**. Instead of firing blind alarms whenever electricity consumption spikes, an autonomous 5-step investigation agent cross-checks historical meter readings, outdoor weather conditions, and peer buildings to distinguish **true operational waste** from **justified seasonal peaks**.
+GreenOps AI reduces false-positive energy alerts in smart buildings by combining **Machine Learning load forecasting** with an **Agentic AI Investigator (LangGraph + Gemini)**. Instead of firing blind alarms whenever electricity consumption spikes, an autonomous investigation pipeline cross-checks historical meter readings, outdoor weather conditions, and peer buildings to distinguish **probable operational waste** from **justified seasonal peaks** and **incomplete-evidence cases**.
 
 ---
 
@@ -22,7 +22,7 @@ GreenOps AI eliminates false-positive energy alerts in smart buildings by combin
              ▼
 ┌─────────────────────────┐
 │   1. ML Forecasting     │  XGBoost / Random Forest / Baselines
-│   (ml_pipeline/)        │  Flags abnormal hourly kWh deviations
+│   (ml_pipeline/)        │  Flags candidate hourly kWh deviations
 └────────────┬────────────┘
              │ anomalies.csv / JSON payload
              ▼
@@ -33,14 +33,14 @@ GreenOps AI eliminates false-positive energy alerts in smart buildings by combin
              │
              ▼
 ┌─────────────────────────┐
-│   3. LangGraph + Gemini │  5-Step Evidence-Based Investigator:
-│   (agents/)             │  Profile -> History -> Weather -> Peer Benchmark -> Verdict
+│   3. LangGraph + Gemini │  Evidence-Based Investigator & Reporting:
+│   (agentic_system/)     │  Profile -> History -> Weather -> Peer Benchmark -> Verdict
 └────────────┬────────────┘
              │ Structured Bilingual Report (EN / AR)
              ▼
 ┌─────────────────────────┐
-│   4. Streamlit UI       │  Arabic (RTL) & English (LTR), CSV Upload,
-│   (frontend/)           │  Plotly Charts & What-If Savings Simulator
+│   4. Streamlit UI       │  Arabic (RTL) & English (LTR), Standalone Alert System,
+│   (frontend/)           │  CSV Upload, Plotly Charts & What-If Savings Simulator
 └─────────────────────────┘
 ```
 
@@ -48,22 +48,25 @@ GreenOps AI eliminates false-positive energy alerts in smart buildings by combin
 
 ## ML Pipeline Evaluation Results
 
-Evaluated across 3 educational buildings (3,509 hourly test samples per building) comparing 5 forecasting models:
+Evaluated across 3 educational buildings (3,509 hourly test samples per building) comparing tree-based models against statistical baselines:
 
-| Building ID | Best Model | Test MAE (kWh) | Test RMSE (kWh) | CV-RMSE | Key Takeaway |
+| Building ID | Lowest-Error Model | Test MAE (kWh) | Test RMSE (kWh) | CV-RMSE | Key Takeaway |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **Rat_education_Lee** | **XGBoost** | **63.13** | **79.03** | **18.11%** | Strong forecasting accuracy on stable schedules; detected 7 true operational anomalies. |
+| **Rat_education_Lee** | **XGBoost** | **63.13** | **79.03** | **18.11%** | Strong forecasting accuracy on stable schedules; flagged 7 candidate operational anomalies. |
 | **Rat_education_Kathryn** | Seasonal Naive (168h) | 81.04 | 162.42 | 32.38% | Non-seasonal schedule shifts increase ML-only error, proving the need for Agentic verification. |
-| **Rat_education_Theo** | Seasonal Naive (168h) | 70.46 | 130.32 | 36.82% | Sharp occupancy regime changes cause false alarms without weather and peer context. |
+| **Rat_education_Theo** | Seasonal Naive (168h) | 70.46 | 130.32 | 36.82% | Sharp occupancy regime changes make weekly baselines competitive and cause raw ML false alarms without weather and peer context. |
+
+> **Methodological Note:** Because the public BDG2 dataset does not include ground-truth maintenance fault labels, ML outputs are treated as **candidate operational anomalies** rather than confirmed faults, and are verified downstream using weather and peer-building evidence.
 
 ---
 
 ## Key Features
 
-- **5-Step Autonomous Investigation:** Uses `get_building_profile`, `get_meter_history`, `get_weather_context`, and `compare_peer_buildings` backed by SQLite evidence before generating conclusions.
-- **Zero-Hallucination Guardrails:** Separates **Confirmed Findings** (backed by data) from **Possible Explanations** (hypotheses requiring facility inspection), and downgrades confidence cleanly when peer or weather data is sparse.
+- **Autonomous Evidence Investigation (`agentic_system/`):** Uses `get_building_profile`, `get_meter_history`, `get_weather_context`, and `compare_peer_buildings` backed by SQLite evidence before generating conclusions.
+- **Evidence-Grounded Reporting Guardrails:** Separates **Confirmed Findings** (backed by verified data) from **Possible Explanations** (hypotheses requiring facility inspection), deterministically overwrites all numerical metrics, and downgrades incomplete-evidence cases to `UNCERTAIN` (displayed as a **`PRELIMINARY ASSESSMENT`** caution alert).
+- **Standalone Multi-Level Alert System (`frontend/alerts.py`):** Classifies backend/agent verdicts without recalculating metrics into **High Priority** (🔴 probable operational waste), **Informational** (🟢 justified seasonal peak), **Caution** (🟡 preliminary assessment), and **Neutral** (⚪ normal operation).
 - **Full Bilingual Support (Arabic RTL & English LTR):** Native Arabic and English executive summaries, investigation logs, recommendations, and interactive UI.
-- **Live CSV Batch Investigation:** Upload real ML output (`ml_pipeline/outputs/anomalies.csv`) directly in the dashboard to trigger live Gemini + LangGraph investigations.
+- **Live CSV Batch Investigation:** Upload ML output (`ml_pipeline/outputs/anomalies.csv`) directly in the dashboard to trigger live Gemini + LangGraph investigations.
 - **What-If Impact Simulator:** Interactive slider to estimate potential kWh, cost, and CO2 savings.
 
 ---
@@ -72,9 +75,9 @@ Evaluated across 3 educational buildings (3,509 hourly test samples per building
 
 ```text
 greenops-ai/
-├── backend/          # FastAPI application, SQLite database (greenops.db), and API routes
-├── agents/           # LangGraph workflow, Gemini integration, tools, and deterministic fallback
-├── frontend/         # Bilingual Streamlit dashboard with CSV upload and Plotly visualizations
+├── backend/          # FastAPI application, SQLite database (greenops.db), scenarios, and API routes
+├── agentic_system/   # LangGraph workflow, Gemini integration, tools, and deterministic fallback
+├── frontend/         # Bilingual Streamlit dashboard, standalone alert system, and Plotly charts
 ├── ml_pipeline/      # EDA, feature engineering, model training/evaluation, and anomaly outputs
 ├── shared/           # Shared Pydantic schemas and data contracts
 ├── tests/            # Pytest suite covering API endpoints, edge cases, and fallback logic
