@@ -261,11 +261,21 @@ def finalize(
     confirmed_en = list(a.facts_en)
     confirmed_ar = list(a.facts_ar)
 
-    # Possible explanations remain LLM-generated hypotheses.
-    possible_en = verified_report["possible_en"]
-    possible_ar = verified_report["possible_ar"]
-    summary_en = verified_report["summary_en"]
-    summary_ar = verified_report["summary_ar"]
+    # Keep the final classification produced by the reporting LLM.
+    final_anomaly_type = raw.anomaly_type
+    verified_report = build_verified_report_text(ml, a, final_anomaly_type)
+
+    # Possible explanations remain LLM-generated hypotheses (with deterministic fallback).
+    possible_en, possible_ar = _align(
+        raw.evidence.possible_explanations_en,
+        raw.evidence.possible_explanations_ar,
+    )
+    if not possible_en:
+        possible_en = list(verified_report["possible_en"])
+        possible_ar = list(verified_report["possible_ar"])
+
+    summary_en = raw.executive_summary_en or verified_report["summary_en"]
+    summary_ar = raw.executive_summary_ar or verified_report["summary_ar"]
 
     # Preserve uncertainty caveats when evidence is incomplete.
     if a.verdict_hint == "UNCERTAIN":
@@ -274,7 +284,6 @@ def finalize(
                 _MISSING_LABELS.get(item, (item, item))
                 for item in a.missing_evidence
             ]
-
             possible_en.insert(
                 0,
                 CAVEAT_EN.format(
@@ -284,7 +293,7 @@ def finalize(
             possible_ar.insert(
                 0,
                 CAVEAT_AR.format(
-                    missing="، ".join(label[1] for label in labels)
+                    missing="\u060c ".join(label[1] for label in labels)
                 ),
             )
         else:
@@ -297,37 +306,20 @@ def finalize(
         if not summary_ar.startswith(PRELIM_AR):
             summary_ar = PRELIM_AR + summary_ar
 
-    # Keep the final classification produced by the reporting LLM.
-    if a.verdict_hint == "TRUE_OPERATIONAL_OUTLIER":
-        final_anomaly_type = "TRUE_OPERATIONAL_OUTLIER"
-
-    elif a.verdict_hint == "SEASONAL_PEAK":
-        final_anomaly_type = "SEASONAL_PEAK"
-
-    else:
-        # The current API schema cannot represent an inconclusive result.
-        # Do not silently convert uncertainty into confirmed operational waste.
-        raise ValueError(
-            "Evidence is inconclusive. The API schema must support INCONCLUSIVE."
-        )
-    verified_report = build_verified_report_text(
-        ml,
-        a,
-        final_anomaly_type
+    raw_recs = raw.recommendations if raw.recommendations else verified_report["recommendations"]
+    recommendations: List[ActionRecommendation] = sorted(
+        raw_recs,
+        key=lambda item: item.priority,
     )
 
-    recommendations = verified_report["recommendations"]
     # Start from the structured LLM output, then overwrite factual fields.
     data = raw.model_dump()
-
     data.update(
         scenario_id=f"custom_{ml.building_id}_{ml.timestamp}",
         from_cache=False,
         anomaly_type=final_anomaly_type,
         ml_detection=ml.model_dump(),
-        investigation_steps=[
-            step.model_dump() for step in steps
-        ],
+        investigation_steps=[step.model_dump() for step in steps],
         peer_benchmark=peer.model_dump(),
         evidence=EvidenceReport(
             confirmed_findings_en=confirmed_en,
@@ -335,15 +327,10 @@ def finalize(
             possible_explanations_en=possible_en,
             possible_explanations_ar=possible_ar,
         ).model_dump(),
-        recommendations=[
-            item.model_dump() for item in recommendations
-        ],
+        recommendations=[item.model_dump() for item in recommendations],
         executive_summary_en=summary_en,
         executive_summary_ar=summary_ar,
-        simulator_params=build_simulator(
-            ml,
-            final_anomaly_type,
-        ).model_dump(),
+        simulator_params=build_simulator(ml, final_anomaly_type).model_dump(),
     )
 
     return GreenOpsAnalysisResponse.model_validate(data)

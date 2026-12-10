@@ -174,21 +174,50 @@ def build_steps(
     temp = weather.get("air_temperature")
     avg_24 = weather.get("temperature_24h_avg")
     avg_72 = weather.get("temperature_72h_avg")
-     if avg_24 is not None:
-         add(
-                "24-Hour Weather Analysis",
-                "get_weather_context",
-                f"24-hour average temperature: {avg_24} C.",
-                f"متوسط درجة الحرارة خلال 24 ساعة: {avg_24} درجة مئوية."
-            )
+
+    if temp is None:
+        add(
+            "Weather Conditions Analyzed",
+            "get_weather_context",
+            (
+                f"No weather record found for site '{ml.site_id}' "
+                "at this time."
+            ),
+            (
+                f"?? ???? ??? ??? ?????? '{ml.site_id}' "
+                "?? ??? ???????."
+            ),
+        )
+    else:
+        add(
+            "Weather Conditions Analyzed",
+            "get_weather_context",
+            (
+                f"Outdoor temperature at site '{ml.site_id}' "
+                f"was {temp} C."
+            ),
+            (
+                f"???? ???? ??????? ???????? ?? ?????? "
+                f"'{ml.site_id}' ????? {temp} ???? ?????."
+            ),
+        )
+
+    if avg_24 is not None:
+        add(
+            "24-Hour Weather Analysis",
+            "get_weather_context",
+            f"24-hour average temperature: {avg_24} C.",
+            f"????? ???? ??????? ???? 24 ????: {avg_24} ???? ?????.",
+        )
 
     if avg_72 is not None:
-       add(
-                "72-Hour Weather Analysis",
-                "get_weather_context",
-                f"72-hour average temperature: {avg_72} C.",
-                f"متوسط درجة الحرارة خلال 72 ساعة: {avg_72} درجة مئوية."
-            )
+        add(
+            "72-Hour Weather Analysis",
+            "get_weather_context",
+            f"72-hour average temperature: {avg_72} C.",
+            f"????? ???? ??????? ???? 72 ????: {avg_72} ???? ?????.",
+        )
+
     # 5. Peer benchmark
     if _is_error(peers):
         add(
