@@ -1,0 +1,86 @@
+[
+  {
+    "building_id": "Rat_education_Lee",
+    "site_id": "Rat",
+    "sub_primaryspaceusage": "K-12 School",
+    "sqm": 26291.5,
+    "timestamp": "2017-07-24 18:00:00",
+    "actual_kwh": 612.3,
+    "expected_kwh": 315.49,
+    "excess_kwh": 296.81,
+    "deviation_percentage": 94.1,
+    "severity": "High"
+  },
+  {
+    "building_id": "Rat_education_Lee",
+    "site_id": "Rat",
+    "sub_primaryspaceusage": "K-12 School",
+    "sqm": 26291.5,
+    "timestamp": "2017-07-24 19:00:00",
+    "actual_kwh": 598.08,
+    "expected_kwh": 336.12,
+    "excess_kwh": 261.96,
+    "deviation_percentage": 77.9,
+    "severity": "High"
+  },
+  {
+    "building_id": "Rat_education_Lee",
+    "site_id": "Rat",
+    "sub_primaryspaceusage": "K-12 School",
+    "sqm": 26291.5,
+    "timestamp": "2017-09-02 07:00:00",
+    "actual_kwh": 488.07,
+    "expected_kwh": 275.63,
+    "excess_kwh": 212.44,
+    "deviation_percentage": 77.1,
+    "severity": "High"
+  },
+  {
+    "building_id": "Rat_education_Lee",
+    "site_id": "Rat",
+    "sub_primaryspaceusage": "K-12 School",
+    "sqm": 26291.5,
+    "timestamp": "2017-09-02 08:00:00",
+    "actual_kwh": 498.57,
+    "expected_kwh": 282.74,
+    "excess_kwh": 215.83,
+    "deviation_percentage": 76.3,
+    "severity": "High"
+  },
+  {
+    "building_id": "Rat_education_Lee",
+    "site_id": "Rat",
+    "sub_primaryspaceusage": "K-12 School",
+    "sqm": 26291.5,
+    "timestamp": "2017-09-30 18:00:00",
+    "actual_kwh": 593.64,
+    "expected_kwh": 318.68,
+    "excess_kwh": 274.96,
+    "deviation_percentage": 86.3,
+    "severity": "High"
+  },
+  {
+    "building_id": "Rat_education_Lee",
+    "site_id": "Rat",
+    "sub_primaryspaceusage": "K-12 School",
+    "sqm": 26291.5,
+    "timestamp": "2017-09-30 19:00:00",
+    "actual_kwh": 563.58,
+    "expected_kwh": 308.69,
+    "excess_kwh": 254.89,
+    "deviation_percentage": 82.6,
+    "severity": "High"
+  },
+  {
+    "building_id": "Rat_education_Lee",
+    "site_id": "Rat",
+    "sub_primaryspaceusage": "K-12 School",
+    "sqm": 26291.5,
+    "timestamp": "2017-09-30 20:00:00",
+    "actual_kwh": 557.55,
+    "expected_kwh": 308.21,
+    "excess_kwh": 249.34,
+    "deviation_percentage": 80.9,
+    "severity": "High"
+  }
+]

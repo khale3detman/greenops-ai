@@ -87,7 +87,7 @@ def building_timeseries(building_id: str):
 def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalysisResponse:
     """
     تحليل احتياطي حتمي يعتمد على قواعد الطقس والمباني المثيلة في SQLite
-    للتمييز بين الهدر التشغيلي والذروة الموسمية عند غياب أو تعطل الـ LLM.
+    مع التعامل الآمن مع نقص الأدلة دون إصدار أحكام قاطعة غير مدعومة بالبيانات.
     """
     profile = get_building_profile(ml_data.building_id)
     history = get_meter_history(ml_data.building_id, ml_data.timestamp, limit=6)
@@ -102,15 +102,30 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
     peers_avg = peers.get("peers_avg_deviation_pct", 0.0)
     target_dev = ml_data.deviation_percentage
 
+    missing_en = []
+    missing_ar = []
+    if temp is None:
+        missing_en.append("outdoor weather data")
+        missing_ar.append("بيانات الطقس الخارجية")
+    if "error" in peers or peers_count == 0:
+        missing_en.append("peer building comparison")
+        missing_ar.append("بيانات المباني المثيلة")
+
     is_extreme_weather = (temp is not None) and (
         temp >= HEURISTIC_EXTREME_HEAT_C or temp <= HEURISTIC_EXTREME_COLD_C
     )
     peers_aligned = (peers_count >= 1) and (abs(target_dev - peers_avg) <= HEURISTIC_PEER_TOLERANCE_PCT)
-    is_seasonal = (is_extreme_weather and peers_aligned) or (
-        peers_aligned and target_dev < HEURISTIC_MINOR_DEVIATION_PCT
-    )
 
-    anomaly_type = "SEASONAL_PEAK" if is_seasonal else "TRUE_OPERATIONAL_OUTLIER"
+    is_seasonal = (is_extreme_weather and peers_aligned) or (
+        (temp is not None) and peers_aligned and target_dev < HEURISTIC_MINOR_DEVIATION_PCT
+    )
+    is_confirmed_outlier = (
+        (peers_count >= 1)
+        and (not peers_aligned)
+        and (target_dev > peers_avg)
+        and (temp is not None)
+        and (not is_extreme_weather)
+    )
 
     steps = [
         InvestigationStep(
@@ -122,17 +137,17 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
         ),
         InvestigationStep(
             step_number=2,
-            step_name="Historical Data Retrieved",
-            tool_used="get_meter_history",
-            summary_en=f"Retrieved {len(history)} recent hourly meter records for {ml_data.building_id}.",
-            summary_ar=f"تمت مراجعة آخر {len(history)} قراءات ساعية للمبنى {ml_data.building_id}.",
+            step_name="Building Profile Retrieved",
+            tool_used="get_building_profile",
+            summary_en=f"Space usage: {profile.get('sub_primaryspaceusage', ml_data.sub_primaryspaceusage)} ({profile.get('sqm', ml_data.sqm)} sqm).",
+            summary_ar=f"تصنيف المبنى: {profile.get('sub_primaryspaceusage', ml_data.sub_primaryspaceusage)} بمساحة {profile.get('sqm', ml_data.sqm)} م².",
         ),
         InvestigationStep(
             step_number=3,
             step_name="Weather Conditions Analyzed",
             tool_used="get_weather_context",
-            summary_en=f"Outdoor temperature at site '{ml_data.site_id}' was {temp_str_en}.",
-            summary_ar=f"درجة الحرارة الخارجية في الموقع '{ml_data.site_id}' كانت {temp_str_ar}.",
+            summary_en=f"Outdoor temperature at {ml_data.timestamp}: {temp_str_en}.",
+            summary_ar=f"درجة الحرارة الخارجية عند {ml_data.timestamp}: {temp_str_ar}.",
         ),
         InvestigationStep(
             step_number=4,
@@ -159,24 +174,43 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
     default_rate = 0.20
 
     if is_seasonal:
+        anomaly_type = "SEASONAL_PEAK"
+        weather_fact_en = (
+            f"Outdoor temperature ({temp_str_en}) reflects extreme conditions supporting higher campus demand."
+            if is_extreme_weather
+            else (
+                f"Outdoor temperature was {temp_str_en} while deviation remained minor (+{target_dev}%) and aligned with peers."
+                if temp is not None
+                else "Weather data was unavailable for this timestamp; classification relies on peer building alignment."
+            )
+        )
+        weather_fact_ar = (
+            f"درجة الحرارة الخارجية ({temp_str_ar}) تعكس ظروفاً مناخية متطرفة تفسر ارتفاع الحمل."
+            if is_extreme_weather
+            else (
+                f"درجة الحرارة الخارجية كانت {temp_str_ar} مع بقاء الانحراف طفيفاً (+{target_dev}%) ومتوافقاً مع المباني المثيلة."
+                if temp is not None
+                else "بيانات الطقس غير متوفرة لهذا التوقيت؛ يعتمد التصنيف على توافق الاستهلاك مع المباني المثيلة."
+            )
+        )
         evidence = EvidenceReport(
             confirmed_findings_en=[
-                f"Consumption ({ml_data.actual_kwh} kWh) tracked peer building trends ({peers_avg}% avg deviation).",
-                f"Weather conditions ({temp_str_en}) and campus-wide load explain the elevated demand.",
+                f"Consumption ({ml_data.actual_kwh} kWh) tracked peer building trends ({peers_avg}% avg deviation across {peers_count} peers).",
+                weather_fact_en,
             ],
             confirmed_findings_ar=[
-                f"استهلاك المبنى ({ml_data.actual_kwh} كيلوواط/ساعة) متوافق مع اتجاه المباني المثيلة (متوسط انحراف {peers_avg}%).",
-                f"ظروف الطقس ({temp_str_ar}) والحمل العام للحرم الجامعي يفسران ارتفاع الطلب.",
+                f"استهلاك المبنى ({ml_data.actual_kwh} كيلوواط/ساعة) متوافق مع اتجاه {peers_count} مبانٍ مثيلة (متوسط انحراف {peers_avg}%).",
+                weather_fact_ar,
             ],
             possible_explanations_en=[
                 "Normal seasonal cooling or heating demand shared across similar campus buildings.",
             ],
             possible_explanations_ar=[
-                "طلب تبريد أو تدفئة موسمي طبيعي مشترك بين المباني المثيلة في الحرم.",
+                "طلب تبريد أو تدفئة موسمي طبيعي مشترك بين المباني المثيلة في الحرم الجامعي.",
             ],
         )
-        summary_en = f"JUSTIFIED SEASONAL PEAK: {ml_data.building_id} aligns with weather ({temp_str_en}) and peer baselines; no false alarm triggered."
-        summary_ar = f"ذروة موسمية مبررة: استهلاك مبنى {ml_data.building_id} متوافق مع الطقس ({temp_str_ar}) والمباني المثيلة دون إنذار كاذب."
+        summary_en = f"JUSTIFIED SEASONAL PEAK: {ml_data.building_id} aligns with peer baselines ({peers_avg}% avg); no false alarm triggered."
+        summary_ar = f"ذروة موسمية مبررة: استهلاك مبنى {ml_data.building_id} متوافق مع المباني المثيلة (متوسط {peers_avg}%) دون إنذار كاذب."
         recommendations = [
             ActionRecommendation(
                 priority=1,
@@ -195,20 +229,22 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
             potential_cost_savings=0.0,
             potential_co2_reduction_kg=0.0,
         )
-    else:
+
+    elif is_confirmed_outlier:
+        anomaly_type = "TRUE_OPERATIONAL_OUTLIER"
         saved_kwh = round(ml_data.excess_kwh * default_rate, 2)
         evidence = EvidenceReport(
             confirmed_findings_en=[
                 f"Actual consumption exceeded baseline by {ml_data.excess_kwh} kWh (+{target_dev}%).",
-                f"Building space type confirmed as {profile.get('sub_primaryspaceusage', ml_data.sub_primaryspaceusage)} with peers at {peers_avg}% deviation.",
+                f"Isolated spike compared to {peers_count} peer buildings ({peers_avg}% avg deviation) under mild weather ({temp_str_en}).",
             ],
             confirmed_findings_ar=[
                 f"تجاوز الاستهلاك الفعلي المعدل الطبيعي بمقدار {ml_data.excess_kwh} كيلوواط/ساعة (+{target_dev}%).",
-                f"تصنيف المبنى المؤكد هو {profile.get('sub_primaryspaceusage', ml_data.sub_primaryspaceusage)} بينما سجل المثائل انحراف {peers_avg}%.",
+                f"ارتفاع معزول مقارنة بـ {peers_count} مبانٍ مثيلة (متوسط انحراف {peers_avg}%) في ظل طقس معتدل ({temp_str_ar}).",
             ],
             possible_explanations_en=[
                 "Unscheduled HVAC or equipment operation outside normal occupancy patterns.",
-                "Control setpoint drift requiring facility inspection.",
+                "Thermostat setpoint drift or control schedule override requiring inspection.",
             ],
             possible_explanations_ar=[
                 "تشغيل غير مجدول لأنظمة التكييف أو المعدات خارج أوقات الإشغال المعتادة.",
@@ -221,9 +257,52 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
             ActionRecommendation(
                 priority=1,
                 action_en="Inspect HVAC schedules and active equipment loads during the flagged window.",
-                action_ar="فحص جداول تشغيل التكييف والأحمال النشطة خلال الفترة المرصودة.",
+                action_ar="فحص جداول تشغيل التكييف والأحمال النشطة خلال الفترة الزمنية المرصودة.",
                 expected_impact_en=f"Targeting 20% reduction saves {saved_kwh} kWh per occurrence.",
                 expected_impact_ar=f"استهداف خفض 20% يوفر {saved_kwh} كيلوواط/ساعة في كل مرة.",
+            )
+        ]
+        sim_params = ImpactSimulatorParams(
+            excess_kwh=ml_data.excess_kwh,
+            tariff_rate=tariff,
+            co2_factor=co2,
+            default_reduction_rate=default_rate,
+            potential_energy_savings_kwh=saved_kwh,
+            potential_cost_savings=round(saved_kwh * tariff, 2),
+            potential_co2_reduction_kg=round(saved_kwh * co2, 2),
+        )
+
+    else:
+        # تقييم مبدئي عند نقص الأدلة (مثل غياب بيانات الطقس أو المباني المثيلة)
+        anomaly_type = "TRUE_OPERATIONAL_OUTLIER"
+        saved_kwh = round(ml_data.excess_kwh * default_rate, 2)
+        missing_note_en = ", ".join(missing_en) if missing_en else "conclusive contextual alignment"
+        missing_note_ar = " و".join(missing_ar) if missing_ar else "تطابق السياق الكامل"
+        evidence = EvidenceReport(
+            confirmed_findings_en=[
+                f"Actual consumption exceeded baseline by {ml_data.excess_kwh} kWh (+{target_dev}%).",
+                f"Preliminary assessment only: missing {missing_note_en} prevents conclusive classification.",
+            ],
+            confirmed_findings_ar=[
+                f"تجاوز الاستهلاك الفعلي المعدل الطبيعي بمقدار {ml_data.excess_kwh} كيلوواط/ساعة (+{target_dev}%).",
+                f"تقييم مبدئي فقط: نقص {missing_note_ar} يمنع الحسم القاطع لسبب الزيادة ولا يُعد غياب البيانات دليلاً مؤكداً على الهدر.",
+            ],
+            possible_explanations_en=[
+                "Possible unscheduled equipment/HVAC load, or an unrecorded weather/operational event.",
+            ],
+            possible_explanations_ar=[
+                "احتمال وجود تشغيل غير مجدول للمعدات أو التكييف، أو ظرف تشغيلي/مناخي غير مسجل في البيانات.",
+            ],
+        )
+        summary_en = f"PRELIMINARY ASSESSMENT (INSUFFICIENT EVIDENCE): {ml_data.building_id} recorded +{target_dev}% excess ({ml_data.excess_kwh} kWh); verify missing context before intervention."
+        summary_ar = f"تقييم مبدئي (أدلة غير كافية): سجل مبنى {ml_data.building_id} زيادة +{target_dev}% ({ml_data.excess_kwh} ك.و.س)؛ يُرجى التحقق من البيانات الناقصة قبل التدخل."
+        recommendations = [
+            ActionRecommendation(
+                priority=1,
+                action_en="Verify missing weather/building logs and inspect HVAC schedules before dispatching maintenance.",
+                action_ar="التحقق من سجلات الطقس والمبنى الناقصة ومراجعة جداول التكييف قبل إرسال فريق الصيانة.",
+                expected_impact_en=f"If confirmed as operational waste, a 20% reduction saves ~{saved_kwh} kWh.",
+                expected_impact_ar=f"في حال تأكيد الهدر التشغيلي، خفض 20% يوفر حوالي {saved_kwh} كيلوواط/ساعة.",
             )
         ]
         sim_params = ImpactSimulatorParams(
@@ -249,7 +328,6 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
         recommendations=recommendations,
         simulator_params=sim_params,
     )
-
 
 @app.post("/analyze", response_model=GreenOpsAnalysisResponse)
 async def analyze_anomaly(request: AnalysisRequest):

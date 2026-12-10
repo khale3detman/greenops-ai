@@ -1,0 +1,5 @@
+injected_increase_%,events,event_recall_%,hour_recall_%
+20,30,0.0,0.0
+30,30,0.0,0.0
+50,30,10.0,10.0
+100,30,66.7,60.0
