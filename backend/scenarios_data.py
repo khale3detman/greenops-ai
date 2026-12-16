@@ -83,7 +83,7 @@ CASES = [
         "scenario_04",
         "Rat_education_Kathryn",
         "2016-07-09 15:00:00",
-        "TRUE_OPERATIONAL_OUTLIER",
+        None,
         True,
         "Scenario 04: Preliminary assessment — missing weather data (Kathryn)",
         "السيناريو 04: تقييم مبدئي — بيانات الطقس ناقصة (مبنى Kathryn)",
@@ -134,7 +134,7 @@ def _build(case):
     count = peers["compared_buildings_count"]
     avg = round(peers["peers_avg_deviation_pct"], 1)
     average, samples = _same_hour_average(bid, ts)
-    waste = kind == "TRUE_OPERATIONAL_OUTLIER"
+    waste = (kind == "TRUE_OPERATIONAL_OUTLIER") or is_prelim
 
     ml = MLAnomalyOutput(
         building_id=bid, site_id=profile["site_id"],
@@ -212,7 +212,11 @@ def _build(case):
         impact_ar = "يمنع إرسال فريق صيانة بدون داعي."
 
     return GreenOpsAnalysisResponse(
-        scenario_id=sid, from_cache=True, anomaly_type=kind, ml_detection=ml,
+        scenario_id=sid,
+        from_cache=True,
+        assessment_status="PRELIMINARY" if is_prelim else "CONFIRMED",
+        anomaly_type=None if is_prelim else kind,
+        ml_detection=ml,
         investigation_steps=steps,
         peer_benchmark=PeerBenchmarkResult(
             site_id=profile["site_id"], building_type=profile["sub_primaryspaceusage"],

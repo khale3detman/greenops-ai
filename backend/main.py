@@ -14,11 +14,16 @@ if str(BASE_DIR) not in sys.path:
     sys.path.append(str(BASE_DIR))
 
 from backend.db_tools import (
+    authenticate_user,
     compare_peer_buildings,
     get_building_profile,
     get_building_timeseries,
     get_meter_history,
+    get_user_incidents,
     get_weather_context,
+    register_user,
+    save_user_incident,
+    update_incident_status,
 )
 from backend.scenarios_data import PRECOMPUTED_RESPONSES, SCENARIOS_CATALOG
 from shared.schemas import (
@@ -27,15 +32,18 @@ from shared.schemas import (
     EvidenceReport,
     GreenOpsAnalysisResponse,
     ImpactSimulatorParams,
+    IncidentStatusUpdate,
     InvestigationStep,
     MLAnomalyOutput,
     PeerBenchmarkResult,
+    UserLoginRequest,
+    UserProfileResponse,
+    UserRegisterRequest,
 )
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("greenops_backend")
 
-# حدود تشغيلية استرشادية لمسار الـ Fallback الحتمي (موثقة للعرض والـ Proposal)
 HEURISTIC_EXTREME_HEAT_C = 33.0
 HEURISTIC_EXTREME_COLD_C = 5.0
 HEURISTIC_PEER_TOLERANCE_PCT = 12.0
@@ -44,7 +52,7 @@ HEURISTIC_MINOR_DEVIATION_PCT = 15.0
 app = FastAPI(
     title="GreenOps AI — Backend API",
     description="Evidence-Based Autonomous Building Intelligence Backend",
-    version="1.0.0",
+    version="2.0.0",
 )
 
 app.add_middleware(
@@ -65,13 +73,61 @@ def root():
 
 @app.get("/health")
 def health_check():
-    """يستخدم لتصحية السيرفر على Render ومراقبته عبر UptimeRobot."""
+    """فحص جاهزية السيرفر."""
     return {"status": "ok", "service": "GreenOps AI Backend"}
 
 
+# ==========================================
+# 1. مسارات المصادقة والسجل التاريخي (Auth & User Incidents)
+# ==========================================
+@app.post("/auth/register", response_model=UserProfileResponse)
+def api_register_user(payload: UserRegisterRequest):
+    """إنشاء حساب مستخدم جديد بكلمة مرور مشفرة."""
+    result = register_user(
+        user_id=payload.user_id,
+        full_name=payload.full_name,
+        password=payload.password,
+        role=payload.role,
+    )
+    if "error" in result:
+        raise HTTPException(status_code=400, detail=result["error"])
+    return UserProfileResponse(**result)
+
+
+@app.post("/auth/login", response_model=UserProfileResponse)
+def api_login_user(payload: UserLoginRequest):
+    """التحقق من ID وكلمة المرور وإرجاع بيانات الحساب."""
+    user = authenticate_user(user_id=payload.user_id, password=payload.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid user ID or password")
+    return UserProfileResponse(**user)
+
+
+@app.get("/users/{user_id}/incidents")
+def api_list_user_incidents(user_id: str, limit: int = 50):
+    """استرجاع السجل التاريخي للحوادث الخاصة بالمستخدم فقط."""
+    if user_id.strip().lower() in {"guest", "demo"}:
+        return {"user_id": user_id, "incidents": []}
+    return {"user_id": user_id.strip().lower(), "incidents": get_user_incidents(user_id, limit=limit)}
+
+
+@app.patch("/users/{user_id}/incidents/{incident_id}")
+def api_update_user_incident(user_id: str, incident_id: int, payload: IncidentStatusUpdate):
+    """تحديث حالة حادثة مسجلة بعد التحقق من ملكية user_id."""
+    if user_id.strip().lower() != payload.user_id.strip().lower():
+        raise HTTPException(status_code=403, detail="User ID mismatch")
+    updated = update_incident_status(incident_id=incident_id, user_id=user_id, new_status=payload.status)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Incident not found for this user")
+    return {"updated": True, "incident_id": incident_id, "status": payload.status}
+
+
+# ==========================================
+# 2. مسارات السيناريوهات والسلاسل الزمنية
+# ==========================================
 @app.get("/scenarios")
 def list_scenarios():
-    """إرجاع قائمة السيناريوهات الأربعة الجاهزة للمحكمين."""
+    """إرجاع قائمة السيناريوهات الجاهزة."""
     return {"scenarios": SCENARIOS_CATALOG}
 
 
@@ -90,7 +146,6 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
     مع التعامل الآمن مع نقص الأدلة دون إصدار أحكام قاطعة غير مدعومة بالبيانات.
     """
     profile = get_building_profile(ml_data.building_id)
-    history = get_meter_history(ml_data.building_id, ml_data.timestamp, limit=6)
     weather = get_weather_context(ml_data.site_id, ml_data.timestamp)
     peers = compare_peer_buildings(ml_data.building_id, ml_data.timestamp)
 
@@ -174,24 +229,17 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
     default_rate = 0.20
 
     if is_seasonal:
+        assessment_status = "CONFIRMED"
         anomaly_type = "SEASONAL_PEAK"
         weather_fact_en = (
             f"Outdoor temperature ({temp_str_en}) reflects extreme conditions supporting higher campus demand."
             if is_extreme_weather
-            else (
-                f"Outdoor temperature was {temp_str_en} while deviation remained minor (+{target_dev}%) and aligned with peers."
-                if temp is not None
-                else "Weather data was unavailable for this timestamp; classification relies on peer building alignment."
-            )
+            else f"Outdoor temperature was {temp_str_en} while deviation remained minor (+{target_dev}%) and aligned with peers."
         )
         weather_fact_ar = (
             f"درجة الحرارة الخارجية ({temp_str_ar}) تعكس ظروفاً مناخية متطرفة تفسر ارتفاع الحمل."
             if is_extreme_weather
-            else (
-                f"درجة الحرارة الخارجية كانت {temp_str_ar} مع بقاء الانحراف طفيفاً (+{target_dev}%) ومتوافقاً مع المباني المثيلة."
-                if temp is not None
-                else "بيانات الطقس غير متوفرة لهذا التوقيت؛ يعتمد التصنيف على توافق الاستهلاك مع المباني المثيلة."
-            )
+            else f"درجة الحرارة الخارجية كانت {temp_str_ar} مع بقاء الانحراف طفيفاً (+{target_dev}%) ومتوافقاً مع المباني المثيلة."
         )
         evidence = EvidenceReport(
             confirmed_findings_en=[
@@ -231,6 +279,7 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
         )
 
     elif is_confirmed_outlier:
+        assessment_status = "CONFIRMED"
         anomaly_type = "TRUE_OPERATIONAL_OUTLIER"
         saved_kwh = round(ml_data.excess_kwh * default_rate, 2)
         evidence = EvidenceReport(
@@ -273,8 +322,8 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
         )
 
     else:
-        # تقييم مبدئي عند نقص الأدلة (مثل غياب بيانات الطقس أو المباني المثيلة)
-        anomaly_type = "TRUE_OPERATIONAL_OUTLIER"
+        assessment_status = "PRELIMINARY"
+        anomaly_type = None
         saved_kwh = round(ml_data.excess_kwh * default_rate, 2)
         missing_note_en = ", ".join(missing_en) if missing_en else "conclusive contextual alignment"
         missing_note_ar = " و".join(missing_ar) if missing_ar else "تطابق السياق الكامل"
@@ -318,6 +367,7 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
     return GreenOpsAnalysisResponse(
         scenario_id=f"custom_{ml_data.building_id}_{ml_data.timestamp}",
         from_cache=False,
+        assessment_status=assessment_status,
         anomaly_type=anomaly_type,
         ml_detection=ml_data,
         investigation_steps=steps,
@@ -329,13 +379,14 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
         simulator_params=sim_params,
     )
 
+
 @app.post("/analyze", response_model=GreenOpsAnalysisResponse)
 async def analyze_anomaly(request: AnalysisRequest):
     """
     نقطة الاتصال الرئيسية للتحليل:
     1. تتحقق من وجود مدخل واحد فقط (إما scenario_id أو ml_data).
-    2. تعيد السيناريوهات الجاهزة أو النتائج المخزنة في الـ Cache (بناءً على كامل Payload الطلب).
-    3. تدعم تشغيل LangGraph سواء كان Sync (داخل Threadpool) أو Async مع مسار Fallback حتمي.
+    2. تعيد السيناريوهات الجاهزة أو النتائج المخزنة في الـ Cache.
+    3. تشغّل LangGraph مع مسار Fallback حتمي وتحفظ النتيجة في سجل user_id إن كان المستخدم مسجلاً.
     """
     if bool(request.scenario_id) == bool(request.ml_data):
         raise HTTPException(
@@ -345,7 +396,9 @@ async def analyze_anomaly(request: AnalysisRequest):
 
     if request.scenario_id:
         if request.scenario_id in PRECOMPUTED_RESPONSES:
-            return PRECOMPUTED_RESPONSES[request.scenario_id]
+            result = PRECOMPUTED_RESPONSES[request.scenario_id]
+            save_user_incident(request.user_id, result.model_dump())
+            return result
         raise HTTPException(status_code=404, detail=f"Unknown scenario_id: {request.scenario_id}")
 
     if request.ml_data is None:
@@ -357,6 +410,7 @@ async def analyze_anomaly(request: AnalysisRequest):
     if request.use_cache and cache_key in ANALYSIS_CACHE:
         cached_item = ANALYSIS_CACHE[cache_key].model_copy()
         cached_item.from_cache = True
+        save_user_incident(request.user_id, cached_item.model_dump())
         return cached_item
 
     try:
@@ -381,5 +435,10 @@ async def analyze_anomaly(request: AnalysisRequest):
         logger.error(f"Agentic pipeline error ({exc}); using deterministic SQLite fallback.")
         result = _build_dynamic_fallback_analysis(request.ml_data)
 
+    if result.executive_summary_en.startswith("PRELIMINARY ASSESSMENT"):
+        result.assessment_status = "PRELIMINARY"
+        result.anomaly_type = None
+
     ANALYSIS_CACHE[cache_key] = result
+    save_user_incident(request.user_id, result.model_dump())
     return result

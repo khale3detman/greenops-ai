@@ -65,7 +65,7 @@ class ActionRecommendation(BaseModel):
 
 
 # ==========================================
-# 6. معاملات الحاسبة ومحاكي القرارات (What-If Simulator)
+# 6. معاملات الحاسبة ومحاكاة القرارات (What-If Simulator)
 # ==========================================
 class ImpactSimulatorParams(BaseModel):
     excess_kwh: float
@@ -86,14 +86,22 @@ class AnalysisRequest(BaseModel):
     scenario_id: Optional[str] = Field(default=None, example="scenario_01")
     ml_data: Optional[MLAnomalyOutput] = None
     use_cache: bool = True
+    user_id: Optional[str] = Field(
+        default=None,
+        description="Authenticated user_id to persist incident history; None/guest skips DB persistence",
+    )
 
 
 class GreenOpsAnalysisResponse(BaseModel):
     scenario_id: str
     from_cache: bool = False
-    anomaly_type: Literal["TRUE_OPERATIONAL_OUTLIER", "SEASONAL_PEAK"] = Field(
+    assessment_status: Literal["CONFIRMED", "PRELIMINARY"] = Field(
+        default="CONFIRMED",
+        description="CONFIRMED when contextual evidence is sufficient; PRELIMINARY when weather/peer data is missing",
+    )
+    anomaly_type: Optional[Literal["TRUE_OPERATIONAL_OUTLIER", "SEASONAL_PEAK"]] = Field(
         default="TRUE_OPERATIONAL_OUTLIER",
-        description="Distinguishes true operational waste from justified seasonal/exam peaks",
+        description="Distinguishes true operational waste from justified seasonal peaks; None when PRELIMINARY",
     )
     ml_detection: MLAnomalyOutput
     investigation_steps: List[InvestigationStep]
@@ -103,3 +111,48 @@ class GreenOpsAnalysisResponse(BaseModel):
     executive_summary_ar: str
     recommendations: List[ActionRecommendation]
     simulator_params: ImpactSimulatorParams
+
+
+# ==========================================
+# 8. عقود حسابات المستخدمين والسجل التاريخي (Phase 2)
+# ==========================================
+class UserRegisterRequest(BaseModel):
+    user_id: str = Field(..., min_length=3, max_length=40, example="khaled_24511914")
+    full_name: str = Field(..., min_length=2, max_length=80, example="Khaled Medhat Ahmed")
+    password: str = Field(..., min_length=4, max_length=128)
+    role: str = Field(default="Facility Manager", max_length=50)
+
+
+class UserLoginRequest(BaseModel):
+    user_id: str = Field(..., example="khaled")
+    password: str = Field(..., example="voltix123")
+
+
+class UserProfileResponse(BaseModel):
+    user_id: str
+    full_name: str
+    role: str
+    is_guest: bool = False
+
+
+class IncidentRecord(BaseModel):
+    incident_id: int
+    user_id: str
+    created_at: str
+    scenario_id: Optional[str] = None
+    building_id: str
+    timestamp: str
+    actual_kwh: float
+    expected_kwh: float
+    excess_kwh: float
+    deviation_percentage: float
+    assessment_status: Literal["CONFIRMED", "PRELIMINARY"]
+    anomaly_type: Optional[Literal["TRUE_OPERATIONAL_OUTLIER", "SEASONAL_PEAK"]] = None
+    executive_summary_en: str
+    executive_summary_ar: str
+    status: Literal["OPEN", "CONFIRMED_WASTE", "FALSE_ALARM", "RESOLVED"] = "OPEN"
+
+
+class IncidentStatusUpdate(BaseModel):
+    user_id: str
+    status: Literal["OPEN", "CONFIRMED_WASTE", "FALSE_ALARM", "RESOLVED"]
