@@ -23,6 +23,7 @@ from backend.auth import (
 )
 from backend.db_tools import (
     BDG2_SOURCE_ID,
+    get_candidate_readings,
     authenticate_user,
     build_custom_ml_source_id,
     compare_peer_buildings,
@@ -243,6 +244,27 @@ def building_timeseries(building_id: str):
     if not data:
         raise HTTPException(status_code=404, detail=f"No readings found for building '{building_id}'")
     return {"building_id": building_id, "readings": data}
+
+
+@app.get("/buildings/{building_id}/candidate-readings")
+def building_candidate_readings(
+    building_id: str,
+    limit: int = Query(default=10, ge=1, le=50),
+    min_dev_pct: float = Query(default=15.0, ge=0.0, le=1000.0),
+    min_excess_kwh: float = Query(default=10.0, ge=0.0, le=100000.0),
+    min_gap_hours: int = Query(default=24, ge=0, le=168),
+):
+    """????? ?????? ????? ?????? ?????? ??????? (Feature 2: Choose a Reading)."""
+    result = get_candidate_readings(
+        building_id=building_id,
+        limit=limit,
+        min_dev_pct=min_dev_pct,
+        min_excess_kwh=min_excess_kwh,
+        min_gap_hours=min_gap_hours,
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"No readings found for building '{building_id}'")
+    return result
 
 
 def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalysisResponse:

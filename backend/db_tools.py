@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.auth import RESERVED_USER_IDS, USER_ID_PATTERN
+import math
+from datetime import datetime
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DB_PATH = Path(os.getenv("GREENOPS_DB_PATH", str(BASE_DIR / "shared" / "greenops.db")))
@@ -170,6 +172,196 @@ def get_building_timeseries(building_id: str) -> List[Dict[str, Any]]:
     finally:
         conn.close()
     return [dict(r) for r in rows]
+
+
+def get_candidate_readings(
+    building_id: str,
+    limit: int = 10,
+    min_dev_pct: float = 15.0,
+    min_excess_kwh: float = 10.0,
+    min_gap_hours: int = 24,
+) -> Optional[Dict[str, Any]]:
+    """
+    ?????? ?????? ????? ??????? (Candidate Readings) ????? ???? ????????:
+    - ????? ???????? ???? ?????? ??????? ????? ????? ?????? (dev_pct) ???????? ??????? (excess_kwh).
+    - ????? ???? ???? ??????: 50% ???? ????? ?????? + 50% ????? kWh ?????? (score ?? 0 ??? 100).
+    - ????? ???? ????? min_gap_hours ???? ??? ????? ??? ?? ????? ??????? ?????? ??????? ???? ?????.
+    - ????? ???? ???? ?????? ????? ???? ??????? ??????? ??????? ???????? ???.
+    ????? None ??? ?? ???? ?? ?????? ?????? ?? meter_readings.
+    """
+    if not isinstance(limit, int) or isinstance(limit, bool) or not (1 <= limit <= 50):
+        raise ValueError("limit must be an integer between 1 and 50")
+    if not math.isfinite(min_dev_pct) or min_dev_pct < 0:
+        raise ValueError("min_dev_pct must be a finite number >= 0")
+    if not math.isfinite(min_excess_kwh) or min_excess_kwh < 0:
+        raise ValueError("min_excess_kwh must be a finite number >= 0")
+    if not isinstance(min_gap_hours, int) or isinstance(min_gap_hours, bool) or min_gap_hours < 0:
+        raise ValueError("min_gap_hours must be a non-negative integer")
+
+    conn = _get_connection()
+    try:
+        exists = conn.execute(
+            "SELECT 1 FROM meter_readings WHERE building_id = ? LIMIT 1",
+            (building_id,),
+        ).fetchone()
+        if not exists:
+            return None
+
+        meta = conn.execute(
+            "SELECT site_id, sub_primaryspaceusage, sqm FROM buildings_meta WHERE building_id = ?",
+            (building_id,),
+        ).fetchone()
+        site_id = meta["site_id"] if meta else None
+        space_type = meta["sub_primaryspaceusage"] if meta else None
+        sqm = meta["sqm"] if meta else None
+
+        total_readings = conn.execute(
+            "SELECT COUNT(*) FROM meter_readings WHERE building_id = ?",
+            (building_id,),
+        ).fetchone()[0]
+
+        above_rows = conn.execute(
+            """
+            SELECT timestamp, actual_kwh, expected_kwh
+            FROM meter_readings
+            WHERE building_id = ?
+              AND expected_kwh > 0
+              AND actual_kwh > expected_kwh
+            """,
+            (building_id,),
+        ).fetchall()
+
+        total_above = 0
+        qualified = []
+        for row in above_rows:
+            actual = row["actual_kwh"]
+            expected = row["expected_kwh"]
+            if actual is None or expected is None:
+                continue
+            actual = float(actual)
+            expected = float(expected)
+            if not (math.isfinite(actual) and math.isfinite(expected)) or expected <= 0 or actual <= expected:
+                continue
+            total_above += 1
+            excess = actual - expected
+            dev_pct = (excess / expected) * 100.0
+            if not (math.isfinite(excess) and math.isfinite(dev_pct)):
+                continue
+            if excess >= min_excess_kwh and dev_pct >= min_dev_pct:
+                ts_str = row["timestamp"]
+                try:
+                    ts_dt = datetime.fromisoformat(ts_str)
+                except (TypeError, ValueError):
+                    continue
+                qualified.append(
+                    {
+                        "timestamp": ts_str,
+                        "_dt": ts_dt,
+                        "actual_kwh": actual,
+                        "expected_kwh": expected,
+                        "excess_kwh": excess,
+                        "deviation_percentage": dev_pct,
+                    }
+                )
+
+        selected = []
+        if qualified:
+            max_excess = max(item["excess_kwh"] for item in qualified)
+            max_dev = max(item["deviation_percentage"] for item in qualified)
+            for item in qualified:
+                ex_norm = item["excess_kwh"] / max_excess if max_excess > 0 else 0.0
+                dv_norm = item["deviation_percentage"] / max_dev if max_dev > 0 else 0.0
+                item["score"] = (0.5 * ex_norm + 0.5 * dv_norm) * 100.0
+
+            qualified.sort(
+                key=lambda x: (-x["score"], -x["excess_kwh"], -x["deviation_percentage"], x["timestamp"])
+            )
+
+            gap_seconds = min_gap_hours * 3600
+            selected_dts = []
+            for item in qualified:
+                if min_gap_hours > 0 and any(
+                    abs((item["_dt"] - prev_dt).total_seconds()) < gap_seconds
+                    for prev_dt in selected_dts
+                ):
+                    continue
+                selected.append(item)
+                selected_dts.append(item["_dt"])
+                if len(selected) >= limit:
+                    break
+
+        weather_map: Dict[str, Optional[float]] = {}
+        peer_map: Dict[str, int] = {}
+        if selected:
+            sel_ts = [item["timestamp"] for item in selected]
+            placeholders = ",".join("?" for _ in sel_ts)
+
+            if site_id:
+                w_rows = conn.execute(
+                    f"""
+                    SELECT timestamp, air_temperature
+                    FROM weather_data
+                    WHERE site_id = ? AND timestamp IN ({placeholders})
+                    """,
+                    (site_id, *sel_ts),
+                ).fetchall()
+                weather_map = {r["timestamp"]: r["air_temperature"] for r in w_rows}
+
+            if site_id and space_type:
+                p_rows = conn.execute(
+                    f"""
+                    SELECT r.timestamp, COUNT(*) AS cnt
+                    FROM buildings_meta m
+                    JOIN meter_readings r ON m.building_id = r.building_id
+                    WHERE m.site_id = ?
+                      AND m.sub_primaryspaceusage = ?
+                      AND m.building_id != ?
+                      AND r.expected_kwh > 0
+                      AND r.timestamp IN ({placeholders})
+                    GROUP BY r.timestamp
+                    """,
+                    (site_id, space_type, building_id, *sel_ts),
+                ).fetchall()
+                peer_map = {r["timestamp"]: int(r["cnt"]) for r in p_rows}
+
+        candidates = []
+        for idx, item in enumerate(selected, start=1):
+            ts_str = item["timestamp"]
+            temp = weather_map.get(ts_str)
+            candidates.append(
+                {
+                    "rank": idx,
+                    "timestamp": ts_str,
+                    "actual_kwh": round(item["actual_kwh"], 2),
+                    "expected_kwh": round(item["expected_kwh"], 2),
+                    "excess_kwh": round(item["excess_kwh"], 2),
+                    "deviation_percentage": round(item["deviation_percentage"], 2),
+                    "score": round(item["score"], 2),
+                    "has_weather": temp is not None,
+                    "air_temperature": round(float(temp), 2) if temp is not None else None,
+                    "peer_count": peer_map.get(ts_str, 0),
+                }
+            )
+
+        return {
+            "building_id": building_id,
+            "site_id": site_id,
+            "sub_primaryspaceusage": space_type,
+            "sqm": sqm,
+            "total_readings": int(total_readings),
+            "total_above_expected": total_above,
+            "total_qualified": len(qualified),
+            "selection_rules": {
+                "limit": limit,
+                "min_dev_pct": float(min_dev_pct),
+                "min_excess_kwh": float(min_excess_kwh),
+                "min_gap_hours": min_gap_hours,
+                "scoring": "50% normalized excess_kwh + 50% normalized deviation_percentage",
+            },
+            "candidates": candidates,
+        }
+    finally:
+        conn.close()
 
 
 # ==========================================
