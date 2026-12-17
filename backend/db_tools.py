@@ -192,8 +192,55 @@ def _hash_password(
     return pwd_hash, salt, iterations
 
 
+BDG2_SOURCE_ID = "bdg2:v1"
+VALID_INCIDENT_STATUSES = frozenset({"OPEN", "CONFIRMED_WASTE", "FALSE_ALARM", "RESOLVED"})
+_ML_FLOAT_FIELDS = frozenset({
+    "sqm",
+    "actual_kwh",
+    "expected_kwh",
+    "excess_kwh",
+    "deviation_percentage",
+})
+
+
+def build_csv_source_id(raw_bytes: bytes) -> str:
+    """????? ???? ???? ???? ???? CSV ????? ??? SHA-256 ?????? ????????."""
+    if not isinstance(raw_bytes, (bytes, bytearray)) or len(raw_bytes) == 0:
+        raise ValueError("CSV content must be non-empty bytes")
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    return f"csv:sha256:{digest}"
+
+
+def build_custom_ml_source_id(ml_data: Dict[str, Any]) -> str:
+    """????? ???? ???? ???? ??????? ML ???????? ??? ??????? ??? JSON ?????."""
+    if not isinstance(ml_data, dict) or not ml_data:
+        raise ValueError("ml_data must be a non-empty dict")
+
+    normalized: Dict[str, Any] = {}
+    for key, value in ml_data.items():
+        if key in _ML_FLOAT_FIELDS and isinstance(value, int) and not isinstance(value, bool):
+            normalized[key] = float(value)
+        else:
+            normalized[key] = value
+
+    canonical = json.dumps(
+        normalized,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+    digest = hashlib.sha256(canonical).hexdigest()
+    return f"custom_ml:sha256:{digest}"
+
+
 def init_auth_and_history_tables() -> None:
-    """إنشاء جداول users و user_incidents وترقية عمود hash_iterations دون إضافة حسابات ثابتة."""
+    """
+    ????? ?????? ????? users ? user_incidents ?????:
+    - ????? ?????: ????? ?????? ???????? ??????? ???? Unique Index ??????.
+    - ????? ?????: ????? ??????? ???????? ????? ?????? ?????? ?????? legacy:<incident_id>?
+      ???? ????????? ??? ????? ?????? ??? ??? ?? ?? ????????.
+    """
     conn = _get_connection()
     try:
         conn.execute(
@@ -210,39 +257,111 @@ def init_auth_and_history_tables() -> None:
             """
         )
 
-        # Migration آمن لو جدول users كان موجود سابقاً بدون عمود hash_iterations
+        # Migration ??? ?? ???? users ??? ????? ?????? ???? ???? hash_iterations
         cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
         if "hash_iterations" not in cols:
             conn.execute(
                 f"ALTER TABLE users ADD COLUMN hash_iterations INTEGER NOT NULL DEFAULT {LEGACY_ITERATIONS_DEFAULT}"
             )
 
+        incidents_exists = (
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_incidents'"
+            ).fetchone()
+            is not None
+        )
+
+        if not incidents_exists:
+            conn.execute(
+                """
+                CREATE TABLE user_incidents (
+                    incident_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    scenario_id TEXT,
+                    building_id TEXT NOT NULL,
+                    timestamp TEXT NOT NULL,
+                    actual_kwh REAL NOT NULL,
+                    expected_kwh REAL NOT NULL,
+                    excess_kwh REAL NOT NULL,
+                    deviation_percentage REAL NOT NULL,
+                    assessment_status TEXT NOT NULL,
+                    anomaly_type TEXT,
+                    executive_summary_en TEXT NOT NULL,
+                    executive_summary_ar TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'OPEN',
+                    reviewed_at TEXT,
+                    reviewed_by TEXT,
+                    response_json TEXT,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id)
+                )
+                """
+            )
+        else:
+            incident_cols = {
+                row["name"] for row in conn.execute("PRAGMA table_info(user_incidents)").fetchall()
+            }
+            if "source_id" not in incident_cols:
+                conn.execute("ALTER TABLE user_incidents ADD COLUMN source_id TEXT NOT NULL DEFAULT ''")
+
+            # ??? ?????? ???? ??????? ???????? ????? ???? legacy:<incident_id> ?????? ????? ???? ??? ??????
+            conn.execute(
+                """
+                UPDATE user_incidents
+                SET source_id = 'legacy:' || incident_id
+                WHERE source_id IS NULL OR TRIM(source_id) = ''
+                """
+            )
+
+            if "updated_at" not in incident_cols:
+                # SQLite ?? ???? DEFAULT CURRENT_TIMESTAMP ?? ALTER TABLE ADD COLUMN
+                conn.execute("ALTER TABLE user_incidents ADD COLUMN updated_at TEXT")
+            conn.execute(
+                """
+                UPDATE user_incidents
+                SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP)
+                WHERE updated_at IS NULL OR TRIM(updated_at) = ''
+                """
+            )
+
+            if "reviewed_at" not in incident_cols:
+                conn.execute("ALTER TABLE user_incidents ADD COLUMN reviewed_at TEXT")
+
+            if "reviewed_by" not in incident_cols:
+                conn.execute("ALTER TABLE user_incidents ADD COLUMN reviewed_by TEXT")
+
+            dup_row = conn.execute(
+                """
+                SELECT user_id, source_id, building_id, timestamp, COUNT(*) AS cnt
+                FROM user_incidents
+                GROUP BY user_id, source_id, building_id, timestamp
+                HAVING COUNT(*) > 1
+                LIMIT 1
+                """
+            ).fetchone()
+            if dup_row:
+                raise RuntimeError(
+                    "Cannot create unique index on user_incidents: duplicate rows found for "
+                    f"(user_id={dup_row['user_id']!r}, source_id={dup_row['source_id']!r}, "
+                    f"building_id={dup_row['building_id']!r}, timestamp={dup_row['timestamp']!r}, "
+                    f"count={dup_row['cnt']}). Backup and resolve duplicates manually before migrating."
+                )
+
         conn.execute(
             """
-            CREATE TABLE IF NOT EXISTS user_incidents (
-                incident_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id TEXT NOT NULL,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                scenario_id TEXT,
-                building_id TEXT NOT NULL,
-                timestamp TEXT NOT NULL,
-                actual_kwh REAL NOT NULL,
-                expected_kwh REAL NOT NULL,
-                excess_kwh REAL NOT NULL,
-                deviation_percentage REAL NOT NULL,
-                assessment_status TEXT NOT NULL,
-                anomaly_type TEXT,
-                executive_summary_en TEXT NOT NULL,
-                executive_summary_ar TEXT NOT NULL,
-                status TEXT DEFAULT 'OPEN',
-                response_json TEXT,
-                FOREIGN KEY (user_id) REFERENCES users(user_id)
-            )
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_user_incidents_identity
+            ON user_incidents (user_id, source_id, building_id, timestamp)
             """
         )
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
+
 
 
 def register_user(user_id: str, full_name: str, password: str) -> Dict[str, Any]:
@@ -327,13 +446,28 @@ def authenticate_user(user_id: str, password: str) -> Optional[Dict[str, Any]]:
         conn.close()
 
 
-def save_user_incident(user_id: Optional[str], response_dict: Dict[str, Any]) -> Optional[int]:
+def save_user_incident(
+    user_id: Optional[str],
+    response_dict: Dict[str, Any],
+    source_id: Optional[str] = None,
+) -> Optional[int]:
     """
-    حفظ نتيجة التحقيق في السجل الدائم للمستخدم المسجل فقط.
-    في وضع Guest (user_id=None أو 'guest') لا يتم الكتابة في قاعدة البيانات.
+    ??? ?? ????? ????? ??????? (UPSERT) ???????? ?????? ???.
+    - ?? ??? Guest (user_id=None ?? 'guest' ?? 'demo') ?? ??? ??????? ?? ????? ????????.
+    - ??? ????? ????? ??? (user_id, source_id, building_id, timestamp) ??? ????? ????? ???????
+      ? updated_at ?? ?????? ??? status ? reviewed_at ? reviewed_by ? created_at.
+    - source_id ??????? ?????? ???? ??? backend/main.py ?? ?????? ??????? (????? ????? ?? custom_ml).
     """
     if not user_id or user_id.strip().lower() in RESERVED_USER_IDS:
         return None
+
+    ml = response_dict["ml_detection"]
+    if source_id is None:
+        clean_source = build_custom_ml_source_id(ml)
+    elif isinstance(source_id, str) and source_id.strip():
+        clean_source = source_id.strip()
+    else:
+        raise ValueError("source_id must be a non-empty string")
 
     clean_id = user_id.strip().lower()
     conn = _get_connection()
@@ -342,18 +476,31 @@ def save_user_incident(user_id: Optional[str], response_dict: Dict[str, Any]) ->
         if not user_exists:
             return None
 
-        ml = response_dict["ml_detection"]
-        cursor = conn.execute(
+        row = conn.execute(
             """
             INSERT INTO user_incidents (
-                user_id, scenario_id, building_id, timestamp,
+                user_id, source_id, scenario_id, building_id, timestamp,
                 actual_kwh, expected_kwh, excess_kwh, deviation_percentage,
                 assessment_status, anomaly_type, executive_summary_en, executive_summary_ar,
-                status, response_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
+                status, reviewed_at, reviewed_by, updated_at, response_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', NULL, NULL, CURRENT_TIMESTAMP, ?)
+            ON CONFLICT(user_id, source_id, building_id, timestamp) DO UPDATE SET
+                scenario_id = excluded.scenario_id,
+                actual_kwh = excluded.actual_kwh,
+                expected_kwh = excluded.expected_kwh,
+                excess_kwh = excluded.excess_kwh,
+                deviation_percentage = excluded.deviation_percentage,
+                assessment_status = excluded.assessment_status,
+                anomaly_type = excluded.anomaly_type,
+                executive_summary_en = excluded.executive_summary_en,
+                executive_summary_ar = excluded.executive_summary_ar,
+                response_json = excluded.response_json,
+                updated_at = CURRENT_TIMESTAMP
+            RETURNING incident_id
             """,
             (
                 clean_id,
+                clean_source,
                 response_dict.get("scenario_id"),
                 ml["building_id"],
                 ml["timestamp"],
@@ -367,24 +514,26 @@ def save_user_incident(user_id: Optional[str], response_dict: Dict[str, Any]) ->
                 response_dict["executive_summary_ar"],
                 json.dumps(response_dict, ensure_ascii=False),
             ),
-        )
-        incident_id = cursor.lastrowid
+        ).fetchone()
         conn.commit()
-        return incident_id
+        return int(row["incident_id"]) if row else None
     finally:
         conn.close()
 
 
+
 def get_user_incidents(user_id: str, limit: int = 50) -> List[Dict[str, Any]]:
-    """استرجاع الحوادث التاريخية الخاصة بالمستخدم فقط (عزل كامل بـ user_id)."""
+    """??????? ??????? ????????? ?????? ????????? ??? (??? ???? ?? user_id)."""
     clean_id = user_id.strip().lower()
     conn = _get_connection()
     try:
         rows = conn.execute(
             """
-            SELECT incident_id, user_id, created_at, scenario_id, building_id, timestamp,
+            SELECT incident_id, user_id, source_id, created_at, updated_at,
+                   scenario_id, building_id, timestamp,
                    actual_kwh, expected_kwh, excess_kwh, deviation_percentage,
-                   assessment_status, anomaly_type, executive_summary_en, executive_summary_ar, status
+                   assessment_status, anomaly_type, executive_summary_en, executive_summary_ar,
+                   status, reviewed_at, reviewed_by
             FROM user_incidents
             WHERE user_id = ?
             ORDER BY incident_id DESC
@@ -397,15 +546,33 @@ def get_user_incidents(user_id: str, limit: int = 50) -> List[Dict[str, Any]]:
         conn.close()
 
 
+
 def update_incident_status(incident_id: int, user_id: str, new_status: str) -> bool:
-    """تحديث حالة الحادثة بعد التحقق من ملكية المستخدم."""
+    """????? ???? ??????? ??? ?????? ?? ????? ???????? ???? ??????? ?? ????? ?? ????? ?????? ????????."""
+    if new_status not in VALID_INCIDENT_STATUSES:
+        raise ValueError(f"Invalid incident status: {new_status!r}")
+
     clean_id = user_id.strip().lower()
     conn = _get_connection()
     try:
-        cursor = conn.execute(
-            "UPDATE user_incidents SET status = ? WHERE incident_id = ? AND user_id = ?",
-            (new_status, incident_id, clean_id),
-        )
+        if new_status == "OPEN":
+            cursor = conn.execute(
+                """
+                UPDATE user_incidents
+                SET status = ?, reviewed_at = NULL, reviewed_by = NULL, updated_at = CURRENT_TIMESTAMP
+                WHERE incident_id = ? AND user_id = ?
+                """,
+                (new_status, incident_id, clean_id),
+            )
+        else:
+            cursor = conn.execute(
+                """
+                UPDATE user_incidents
+                SET status = ?, reviewed_at = CURRENT_TIMESTAMP, reviewed_by = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE incident_id = ? AND user_id = ?
+                """,
+                (new_status, clean_id, incident_id, clean_id),
+            )
         updated = cursor.rowcount > 0
         conn.commit()
         return updated

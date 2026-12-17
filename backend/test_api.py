@@ -266,3 +266,98 @@ def test_cors_restricts_origins_and_disables_credentials(api_env):
 
     blocked = client.get("/health", headers={"Origin": "https://evil.example"})
     assert "access-control-allow-origin" not in blocked.headers
+
+def test_api_phase3_dedup_and_review_metadata(api_env):
+    client, test_db = api_env
+    token = _register_and_get_token(client, "alice", "Alice Owner")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Client cannot supply source_id
+    assert client.post(
+        "/analyze",
+        json={"scenario_id": "scenario_01", "source_id": "bdg2:v1"},
+        headers=headers,
+    ).status_code == 422
+
+    # Same scenario twice -> single bdg2:v1 incident
+    assert client.post("/analyze", json={"scenario_id": "scenario_01"}, headers=headers).status_code == 200
+    assert client.post("/analyze", json={"scenario_id": "scenario_01"}, headers=headers).status_code == 200
+
+    inc_list = client.get("/users/me/incidents", headers=headers).json()["incidents"]
+    assert len(inc_list) == 1
+    inc = inc_list[0]
+    inc_id = inc["incident_id"]
+    assert inc["source_id"] == db_tools.BDG2_SOURCE_ID
+    assert inc["status"] == "OPEN"
+    assert inc["reviewed_at"] is None
+    assert inc["reviewed_by"] is None
+
+    # Client cannot spoof reviewed_by in PATCH body
+    assert client.patch(
+        f"/users/me/incidents/{inc_id}",
+        json={"status": "FALSE_ALARM", "reviewed_by": "bob"},
+        headers=headers,
+    ).status_code == 422
+
+    # Review sets reviewed_by from token and reviewed_at from DB
+    assert client.patch(
+        f"/users/me/incidents/{inc_id}",
+        json={"status": "FALSE_ALARM"},
+        headers=headers,
+    ).status_code == 200
+
+    conn = sqlite3.connect(test_db)
+    conn.execute(
+        "UPDATE user_incidents SET updated_at = '2020-01-01 00:00:00', reviewed_at = '2021-02-03 04:05:06' WHERE incident_id = ?",
+        (inc_id,),
+    )
+    conn.commit()
+    conn.close()
+
+    # Re-analyze refreshes updated_at while preserving review state and metadata
+    assert client.post("/analyze", json={"scenario_id": "scenario_01"}, headers=headers).status_code == 200
+    refreshed = client.get("/users/me/incidents", headers=headers).json()["incidents"]
+    assert len(refreshed) == 1
+    assert refreshed[0]["status"] == "FALSE_ALARM"
+    assert refreshed[0]["reviewed_by"] == "alice"
+    assert refreshed[0]["reviewed_at"] == "2021-02-03 04:05:06"
+    assert refreshed[0]["updated_at"] != "2020-01-01 00:00:00"
+
+    # Reopening to OPEN clears review metadata
+    assert client.patch(
+        f"/users/me/incidents/{inc_id}",
+        json={"status": "OPEN"},
+        headers=headers,
+    ).status_code == 200
+    reopened = client.get("/users/me/incidents", headers=headers).json()["incidents"][0]
+    assert reopened["status"] == "OPEN"
+    assert reopened["reviewed_at"] is None
+    assert reopened["reviewed_by"] is None
+
+
+def test_api_phase3_custom_ml_hash_isolated_from_bdg2(api_env):
+    client, _ = api_env
+    token = _register_and_get_token(client, "alice", "Alice Owner")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    sc_res = client.post("/analyze", json={"scenario_id": "scenario_01"}, headers=headers)
+    assert sc_res.status_code == 200
+    same_bt_ml = sc_res.json()["ml_detection"]
+
+    # Same building & timestamp sent as direct ml_data (miss + cache hit) -> 1 custom_ml row, separate from bdg2:v1
+    r1 = client.post("/analyze", json={"ml_data": same_bt_ml}, headers=headers)
+    r2 = client.post("/analyze", json={"ml_data": same_bt_ml}, headers=headers)
+    assert r1.status_code == 200 and r1.json()["from_cache"] is False
+    assert r2.status_code == 200 and r2.json()["from_cache"] is True
+
+    # Modified reading on same building & timestamp -> separate custom_ml hash row
+    modified_ml = dict(same_bt_ml)
+    modified_ml["actual_kwh"] = float(same_bt_ml["actual_kwh"]) + 10.0
+    modified_ml["excess_kwh"] = float(same_bt_ml["excess_kwh"]) + 10.0
+    assert client.post("/analyze", json={"ml_data": modified_ml}, headers=headers).status_code == 200
+
+    incidents = client.get("/users/me/incidents", headers=headers).json()["incidents"]
+    assert len(incidents) == 3
+    sources = {row["source_id"] for row in incidents}
+    assert db_tools.BDG2_SOURCE_ID in sources
+    assert len([s for s in sources if s.startswith("custom_ml:sha256:")]) == 2

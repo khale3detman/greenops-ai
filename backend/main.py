@@ -22,7 +22,9 @@ from backend.auth import (
     verify_access_token,
 )
 from backend.db_tools import (
+    BDG2_SOURCE_ID,
     authenticate_user,
+    build_custom_ml_source_id,
     compare_peer_buildings,
     get_building_profile,
     get_building_timeseries,
@@ -503,20 +505,21 @@ async def analyze_anomaly(
     if request.scenario_id:
         if request.scenario_id in PRECOMPUTED_RESPONSES:
             result = PRECOMPUTED_RESPONSES[request.scenario_id]
-            save_user_incident(current_user_id, result.model_dump())
+            save_user_incident(current_user_id, result.model_dump(), source_id=BDG2_SOURCE_ID)
             return result
         raise HTTPException(status_code=404, detail=f"Unknown scenario_id: {request.scenario_id}")
 
     if request.ml_data is None:
         raise HTTPException(status_code=400, detail="ml_data is required.")
 
+    custom_source_id = build_custom_ml_source_id(request.ml_data.model_dump())
     payload_hash = hashlib.sha256(request.ml_data.model_dump_json().encode("utf-8")).hexdigest()[:16]
     cache_key = f"{request.ml_data.building_id}_{payload_hash}"
 
     if request.use_cache and cache_key in ANALYSIS_CACHE:
         cached_item = ANALYSIS_CACHE[cache_key].model_copy()
         cached_item.from_cache = True
-        save_user_incident(current_user_id, cached_item.model_dump())
+        save_user_incident(current_user_id, cached_item.model_dump(), source_id=custom_source_id)
         return cached_item
 
     try:
@@ -546,5 +549,5 @@ async def analyze_anomaly(
         result.anomaly_type = None
 
     ANALYSIS_CACHE[cache_key] = result
-    save_user_incident(current_user_id, result.model_dump())
+    save_user_incident(current_user_id, result.model_dump(), source_id=custom_source_id)
     return result
