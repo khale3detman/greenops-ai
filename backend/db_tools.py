@@ -336,6 +336,7 @@ def get_candidate_readings(
                     "expected_kwh": round(item["expected_kwh"], 2),
                     "excess_kwh": round(item["excess_kwh"], 2),
                     "deviation_percentage": round(item["deviation_percentage"], 2),
+                    "severity": compute_severity(round(item["deviation_percentage"], 2)),
                     "score": round(item["score"], 2),
                     "has_weather": temp is not None,
                     "air_temperature": round(float(temp), 2) if temp is not None else None,
@@ -362,6 +363,52 @@ def get_candidate_readings(
         }
     finally:
         conn.close()
+
+
+# ????? severity ??????? ?????? (?????? ?? ml_pipeline/config.py ? ml_pipeline/anomaly.py)
+SEV_HIGH_PCT = 50.0
+SEV_MEDIUM_PCT = 30.0
+
+
+def compute_severity(deviation_percentage: float) -> str:
+    """????? ??? ???????? ??? ???? ?????? (High >= 50? Medium >= 30? Low < 30)."""
+    dev = float(deviation_percentage)
+    if not math.isfinite(dev):
+        raise ValueError("deviation_percentage must be finite")
+    if dev >= SEV_HIGH_PCT:
+        return "High"
+    if dev >= SEV_MEDIUM_PCT:
+        return "Medium"
+    return "Low"
+
+
+def get_point_reading(building_id: str, timestamp: str) -> Optional[Dict[str, Any]]:
+    """??? ????? ????? ????? ?? meter_readings ?? ???????? ??????? ?????? ?? buildings_meta."""
+    clean_building = building_id.strip()
+    clean_ts = timestamp.strip()
+    conn = _get_connection()
+    try:
+        row = conn.execute(
+            """
+            SELECT r.building_id,
+                   r.timestamp,
+                   r.actual_kwh,
+                   r.expected_kwh,
+                   m.site_id,
+                   m.sub_primaryspaceusage,
+                   m.sqm
+            FROM meter_readings r
+            LEFT JOIN buildings_meta m ON r.building_id = m.building_id
+            WHERE r.building_id = ? AND r.timestamp = ?
+            LIMIT 1
+            """,
+            (clean_building, clean_ts),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    return dict(row)
 
 
 # ==========================================

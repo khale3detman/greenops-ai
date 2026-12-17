@@ -90,6 +90,14 @@ class AnalysisRequest(BaseModel):
     use_cache: bool = True
 
 
+class AnalyzePointRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    building_id: str = Field(..., min_length=1, max_length=120, json_schema_extra={"example": "Rat_education_Theo"})
+    timestamp: str = Field(..., min_length=1, max_length=64, json_schema_extra={"example": "2016-09-08 12:00:00"})
+    use_cache: bool = True
+
+
 class GreenOpsAnalysisResponse(BaseModel):
     scenario_id: str
     from_cache: bool = False
@@ -159,6 +167,10 @@ class IncidentRecord(BaseModel):
     executive_summary_en: str
     executive_summary_ar: str
     status: Literal["OPEN", "CONFIRMED_WASTE", "FALSE_ALARM", "RESOLVED"] = "OPEN"
+    source_id: Optional[str] = None
+    updated_at: Optional[str] = None
+    reviewed_at: Optional[str] = None
+    reviewed_by: Optional[str] = None
 
 
 class IncidentStatusUpdate(BaseModel):

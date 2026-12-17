@@ -1,6 +1,7 @@
 import hashlib
 import inspect
 import logging
+import math
 import os
 import sys
 from contextlib import asynccontextmanager
@@ -23,7 +24,9 @@ from backend.auth import (
 )
 from backend.db_tools import (
     BDG2_SOURCE_ID,
+    compute_severity,
     get_candidate_readings,
+    get_point_reading,
     authenticate_user,
     build_custom_ml_source_id,
     compare_peer_buildings,
@@ -41,6 +44,7 @@ from backend.scenarios_data import PRECOMPUTED_RESPONSES, SCENARIOS_CATALOG
 from shared.schemas import (
     ActionRecommendation,
     AnalysisRequest,
+    AnalyzePointRequest,
     AuthTokenResponse,
     EvidenceReport,
     GreenOpsAnalysisResponse,
@@ -507,16 +511,63 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
     )
 
 
+async def _execute_ml_analysis(
+    ml_data: MLAnomalyOutput,
+    source_id: str,
+    current_user_id: Optional[str],
+    use_cache: bool = True,
+) -> GreenOpsAnalysisResponse:
+    """????? ????? ML ?? Cache ?Pipeline ?Fallback ???? ??????? ??? source_id ????? ???????."""
+    payload_hash = hashlib.sha256(ml_data.model_dump_json().encode("utf-8")).hexdigest()[:16]
+    cache_key = f"{ml_data.building_id}_{payload_hash}"
+
+    if use_cache and cache_key in ANALYSIS_CACHE:
+        cached_item = ANALYSIS_CACHE[cache_key].model_copy()
+        cached_item.from_cache = True
+        save_user_incident(current_user_id, cached_item.model_dump(), source_id=source_id)
+        return cached_item
+
+    try:
+        from agentic_system.workflow import run_greenops_pipeline
+
+        if inspect.iscoroutinefunction(run_greenops_pipeline):
+            raw_result = await run_greenops_pipeline(ml_data)
+        else:
+            raw_result = await run_in_threadpool(run_greenops_pipeline, ml_data)
+            if inspect.isawaitable(raw_result):
+                raw_result = await raw_result
+
+        result = (
+            raw_result
+            if isinstance(raw_result, GreenOpsAnalysisResponse)
+            else GreenOpsAnalysisResponse.model_validate(raw_result)
+        )
+    except ImportError:
+        logger.warning("agentic_system.workflow not integrated yet; using deterministic SQLite fallback.")
+        result = _build_dynamic_fallback_analysis(ml_data)
+    except Exception as exc:
+        logger.error(f"Agentic pipeline error ({exc}); using deterministic SQLite fallback.")
+        result = _build_dynamic_fallback_analysis(ml_data)
+
+    if result.executive_summary_en.startswith("PRELIMINARY ASSESSMENT"):
+        result.assessment_status = "PRELIMINARY"
+        result.anomaly_type = None
+
+    ANALYSIS_CACHE[cache_key] = result
+    save_user_incident(current_user_id, result.model_dump(), source_id=source_id)
+    return result
+
+
 @app.post("/analyze", response_model=GreenOpsAnalysisResponse)
 async def analyze_anomaly(
     request: AnalysisRequest,
     current_user_id: Optional[str] = Depends(get_optional_user_id),
 ):
     """
-    نقطة الاتصال الرئيسية للتحليل:
-    - بدون Token: وضع Guest (لا يتم حفظ الحادثة).
-    - Token صالح: يتم استخراج user_id منه وحفظ الحادثة في سجله.
-    - Token غير صالح أو منتهي: 401 Unauthorized.
+    ???? ??????? ???????? ???????:
+    - ???? Token: ??? Guest (?? ??? ??? ???????).
+    - Token ????: ??? ??????? user_id ??? ???? ??????? ?? ????.
+    - Token ??? ???? ?? ?????: 401 Unauthorized.
     """
     if bool(request.scenario_id) == bool(request.ml_data):
         raise HTTPException(
@@ -535,41 +586,77 @@ async def analyze_anomaly(
         raise HTTPException(status_code=400, detail="ml_data is required.")
 
     custom_source_id = build_custom_ml_source_id(request.ml_data.model_dump())
-    payload_hash = hashlib.sha256(request.ml_data.model_dump_json().encode("utf-8")).hexdigest()[:16]
-    cache_key = f"{request.ml_data.building_id}_{payload_hash}"
+    return await _execute_ml_analysis(
+        ml_data=request.ml_data,
+        source_id=custom_source_id,
+        current_user_id=current_user_id,
+        use_cache=request.use_cache,
+    )
 
-    if request.use_cache and cache_key in ANALYSIS_CACHE:
-        cached_item = ANALYSIS_CACHE[cache_key].model_copy()
-        cached_item.from_cache = True
-        save_user_incident(current_user_id, cached_item.model_dump(), source_id=custom_source_id)
-        return cached_item
 
-    try:
-        from agentic_system.workflow import run_greenops_pipeline
+@app.post("/analyze-point", response_model=GreenOpsAnalysisResponse)
+async def analyze_point(
+    request: AnalyzePointRequest,
+    current_user_id: Optional[str] = Depends(get_optional_user_id),
+):
+    """
+    ????? ???? ?????? ?? ????? ??????? ?? ????? ???????? ??????? (Feature 3):
+    - ?????? building_id ? timestamp ???? ??????? ???? ??????? ?metadata ?? SQLite.
+    - ???? ??????? ???????? ?????? ??? source_id='bdg2:v1' ???? ??????? ?? ?????? BDG2.
+    - ???? ???????? ??????? (actual_kwh <= expected_kwh) ?? 422.
+    """
+    building_id = request.building_id.strip()
+    timestamp = request.timestamp.strip()
+    if not building_id or not timestamp:
+        raise HTTPException(status_code=422, detail="building_id and timestamp must be non-empty.")
 
-        if inspect.iscoroutinefunction(run_greenops_pipeline):
-            raw_result = await run_greenops_pipeline(request.ml_data)
-        else:
-            raw_result = await run_in_threadpool(run_greenops_pipeline, request.ml_data)
-            if inspect.isawaitable(raw_result):
-                raw_result = await raw_result
-
-        result = (
-            raw_result
-            if isinstance(raw_result, GreenOpsAnalysisResponse)
-            else GreenOpsAnalysisResponse.model_validate(raw_result)
+    row = get_point_reading(building_id, timestamp)
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No reading found for building '{building_id}' at '{timestamp}'.",
         )
-    except ImportError:
-        logger.warning("agentic_system.workflow not integrated yet; using deterministic SQLite fallback.")
-        result = _build_dynamic_fallback_analysis(request.ml_data)
-    except Exception as exc:
-        logger.error(f"Agentic pipeline error ({exc}); using deterministic SQLite fallback.")
-        result = _build_dynamic_fallback_analysis(request.ml_data)
+    if row.get("site_id") is None or row.get("sub_primaryspaceusage") is None or row.get("sqm") is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Building metadata not found for '{building_id}'.",
+        )
 
-    if result.executive_summary_en.startswith("PRELIMINARY ASSESSMENT"):
-        result.assessment_status = "PRELIMINARY"
-        result.anomaly_type = None
+    actual_raw = row.get("actual_kwh")
+    expected_raw = row.get("expected_kwh")
+    if actual_raw is None or expected_raw is None:
+        raise HTTPException(status_code=422, detail="Selected reading has missing consumption values.")
 
-    ANALYSIS_CACHE[cache_key] = result
-    save_user_incident(current_user_id, result.model_dump(), source_id=custom_source_id)
-    return result
+    actual_val = float(actual_raw)
+    expected_val = float(expected_raw)
+    if not (math.isfinite(actual_val) and math.isfinite(expected_val)):
+        raise HTTPException(status_code=422, detail="Selected reading has non-finite consumption values.")
+    if expected_val <= 0:
+        raise HTTPException(status_code=422, detail="Selected reading has non-positive expected_kwh.")
+    if actual_val <= expected_val:
+        raise HTTPException(
+            status_code=422,
+            detail="Selected reading is not an anomaly (actual_kwh <= expected_kwh); choose a point above expected consumption.",
+        )
+
+    excess_kwh = round(actual_val - expected_val, 2)
+    deviation_pct = round(((actual_val - expected_val) / expected_val) * 100.0, 2)
+    ml_data = MLAnomalyOutput(
+        building_id=row["building_id"],
+        site_id=row["site_id"],
+        sub_primaryspaceusage=row["sub_primaryspaceusage"],
+        sqm=float(row["sqm"]),
+        timestamp=row["timestamp"],
+        actual_kwh=round(actual_val, 2),
+        expected_kwh=round(expected_val, 2),
+        excess_kwh=excess_kwh,
+        deviation_percentage=deviation_pct,
+        severity=compute_severity(deviation_pct),
+    )
+
+    return await _execute_ml_analysis(
+        ml_data=ml_data,
+        source_id=BDG2_SOURCE_ID,
+        current_user_id=current_user_id,
+        use_cache=request.use_cache,
+    )
