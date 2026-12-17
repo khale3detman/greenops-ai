@@ -17,23 +17,41 @@ from .tools import (
 logger = logging.getLogger("greenops_agents")
 
 
-def _safe_call(tool_obj, args: Dict[str, Any], default: Any) -> Any:
-    """Run one tool and preserve failure metadata for validation/retry."""
-    try:
-        return tool_obj.invoke(args)
-    except Exception as exc:
-        logger.exception("Investigation tool %s failed", tool_obj.name)
-        if isinstance(default, dict):
-            return {**default, "tool_error": str(exc)}
-        return {"tool_error": str(exc), "fallback": default}
+def _safe_call(
+    tool_obj,
+    args: Dict[str, Any],
+    default: Any,
+    max_attempts: int = None,
+) -> Any:
+    """Call a tool with configured retries and preserve final failure metadata."""
+    from . import config
+
+    attempts = max_attempts if max_attempts is not None else config.TOOL_RETRY_COUNT + 1
+    last_error = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            return tool_obj.invoke(args)
+        except Exception as exc:
+            last_error = exc
+            logger.warning(
+                "Investigation tool %s failed (attempt %d/%d): %s",
+                tool_obj.name, attempt, attempts, exc,
+            )
+    logger.error("Investigation tool %s failed after %d attempts", tool_obj.name, attempts)
+    if isinstance(default, dict):
+        return {**default, "tool_error": str(last_error)}
+    return {"tool_error": str(last_error), "fallback": default}
 
 
 def _is_error(result: Any) -> bool:
     return isinstance(result, dict) and ("error" in result or "tool_error" in result)
 
 
-def collect_evidence(ml: MLAnomalyOutput, history_limit: int = 12) -> Dict[str, Any]:
+def collect_evidence(ml: MLAnomalyOutput, history_limit: int = None) -> Dict[str, Any]:
     """Collect independent evidence sources concurrently."""
+    from . import config
+    if history_limit is None:
+        history_limit = config.INITIAL_HISTORY_LIMIT
     jobs = {
         "get_building_profile": (get_building_profile, {"building_id": ml.building_id}, {"error": "tool failed"}),
         "get_meter_history": (get_meter_history, {"building_id": ml.building_id, "timestamp": ml.timestamp, "limit": history_limit}, {"tool_error": "tool failed"}),
