@@ -1,11 +1,13 @@
 import hashlib
 import inspect
 import logging
+import os
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Dict
+from typing import Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -13,6 +15,12 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.append(str(BASE_DIR))
 
+from backend.auth import (
+    TokenValidationError,
+    create_access_token,
+    get_auth_secret,
+    verify_access_token,
+)
 from backend.db_tools import (
     authenticate_user,
     compare_peer_buildings,
@@ -21,6 +29,7 @@ from backend.db_tools import (
     get_meter_history,
     get_user_incidents,
     get_weather_context,
+    init_auth_and_history_tables,
     register_user,
     save_user_incident,
     update_incident_status,
@@ -29,6 +38,7 @@ from backend.scenarios_data import PRECOMPUTED_RESPONSES, SCENARIOS_CATALOG
 from shared.schemas import (
     ActionRecommendation,
     AnalysisRequest,
+    AuthTokenResponse,
     EvidenceReport,
     GreenOpsAnalysisResponse,
     ImpactSimulatorParams,
@@ -49,21 +59,90 @@ HEURISTIC_EXTREME_COLD_C = 5.0
 HEURISTIC_PEER_TOLERANCE_PCT = 12.0
 HEURISTIC_MINOR_DEVIATION_PCT = 15.0
 
+
+def _get_cors_origins() -> List[str]:
+    raw = os.getenv("GREENOPS_CORS_ORIGINS", "http://localhost:8501,http://127.0.0.1:8501")
+    return [origin.strip() for origin in raw.split(",") if origin.strip() and origin.strip() != "*"]
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # يوقف تشغيل السيرفر فوراً إذا لم يُضبط GREENOPS_AUTH_SECRET
+    get_auth_secret()
+    init_auth_and_history_tables()
+    yield
+
+
 app = FastAPI(
     title="GreenOps AI — Backend API",
     description="Evidence-Based Autonomous Building Intelligence Backend",
     version="2.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_get_cors_origins(),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 ANALYSIS_CACHE: Dict[str, GreenOpsAnalysisResponse] = {}
+
+
+# ==========================================
+# أدوات التحقق من الهوية عبر Bearer Token فقط
+# ==========================================
+def _extract_bearer_token(authorization: str) -> str:
+    parts = authorization.split()
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1]:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid Authorization header. Expected 'Bearer <token>'.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return parts[1]
+
+
+def get_optional_user_id(authorization: Optional[str] = Header(default=None)) -> Optional[str]:
+    """
+    - لا يوجد Authorization header: وضع Guest (يرجع None).
+    - Token صحيح: يرجع user_id من التوكن الموقّع.
+    - Header فاضي أو Token مزيف أو منتهي: 401 (لا يوجد تحويل صامت لـ Guest).
+    """
+    if authorization is None:
+        return None
+    token = _extract_bearer_token(authorization)
+    try:
+        claims = verify_access_token(token)
+    except TokenValidationError as exc:
+        raise HTTPException(
+            status_code=401,
+            detail=str(exc),
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+    return claims["user_id"]
+
+
+def require_current_user_id(authorization: Optional[str] = Header(default=None)) -> str:
+    """للمسارات المحمية: Token صالح إجباري وإلا 401."""
+    if authorization is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    token = _extract_bearer_token(authorization)
+    try:
+        claims = verify_access_token(token)
+    except TokenValidationError as exc:
+        raise HTTPException(
+            status_code=401,
+            detail=str(exc),
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+    return claims["user_id"]
 
 
 @app.get("/")
@@ -78,45 +157,69 @@ def health_check():
 
 
 # ==========================================
-# 1. مسارات المصادقة والسجل التاريخي (Auth & User Incidents)
+# 1. مسارات المصادقة والسجل التاريخي (Auth & /users/me/incidents)
 # ==========================================
-@app.post("/auth/register", response_model=UserProfileResponse)
+@app.post("/auth/register", response_model=AuthTokenResponse)
 def api_register_user(payload: UserRegisterRequest):
-    """إنشاء حساب مستخدم جديد بكلمة مرور مشفرة."""
+    """إنشاء حساب مستخدم جديد (صلاحية يحددها Backend) وإصدار Access Token صالح 8 ساعات."""
     result = register_user(
         user_id=payload.user_id,
         full_name=payload.full_name,
         password=payload.password,
-        role=payload.role,
     )
     if "error" in result:
-        raise HTTPException(status_code=400, detail=result["error"])
-    return UserProfileResponse(**result)
+        status_code = 409 if "already exists" in result["error"].lower() else 400
+        raise HTTPException(status_code=status_code, detail=result["error"])
+
+    token, expires_at = create_access_token(result["user_id"])
+    return AuthTokenResponse(
+        access_token=token,
+        token_type="bearer",
+        expires_at=expires_at,
+        user=UserProfileResponse(**result),
+    )
 
 
-@app.post("/auth/login", response_model=UserProfileResponse)
+@app.post("/auth/login", response_model=AuthTokenResponse)
 def api_login_user(payload: UserLoginRequest):
-    """التحقق من ID وكلمة المرور وإرجاع بيانات الحساب."""
+    """التحقق من الهوية وإصدار Access Token موقّع بـ HMAC-SHA256."""
     user = authenticate_user(user_id=payload.user_id, password=payload.password)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid user ID or password")
-    return UserProfileResponse(**user)
+
+    token, expires_at = create_access_token(user["user_id"])
+    return AuthTokenResponse(
+        access_token=token,
+        token_type="bearer",
+        expires_at=expires_at,
+        user=UserProfileResponse(**user),
+    )
 
 
-@app.get("/users/{user_id}/incidents")
-def api_list_user_incidents(user_id: str, limit: int = 50):
-    """استرجاع السجل التاريخي للحوادث الخاصة بالمستخدم فقط."""
-    if user_id.strip().lower() in {"guest", "demo"}:
-        return {"user_id": user_id, "incidents": []}
-    return {"user_id": user_id.strip().lower(), "incidents": get_user_incidents(user_id, limit=limit)}
+@app.get("/users/me/incidents")
+def api_list_my_incidents(
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user_id: str = Depends(require_current_user_id),
+):
+    """استرجاع السجل التاريخي للحوادث الخاصة بالمستخدم الموثّق فقط."""
+    return {
+        "user_id": current_user_id,
+        "incidents": get_user_incidents(current_user_id, limit=limit),
+    }
 
 
-@app.patch("/users/{user_id}/incidents/{incident_id}")
-def api_update_user_incident(user_id: str, incident_id: int, payload: IncidentStatusUpdate):
-    """تحديث حالة حادثة مسجلة بعد التحقق من ملكية user_id."""
-    if user_id.strip().lower() != payload.user_id.strip().lower():
-        raise HTTPException(status_code=403, detail="User ID mismatch")
-    updated = update_incident_status(incident_id=incident_id, user_id=user_id, new_status=payload.status)
+@app.patch("/users/me/incidents/{incident_id}")
+def api_update_my_incident(
+    incident_id: int,
+    payload: IncidentStatusUpdate,
+    current_user_id: str = Depends(require_current_user_id),
+):
+    """تحديث حالة حادثة مملوكة للمستخدم الموثّق فقط (غير المملوكة تعيد 404)."""
+    updated = update_incident_status(
+        incident_id=incident_id,
+        user_id=current_user_id,
+        new_status=payload.status,
+    )
     if not updated:
         raise HTTPException(status_code=404, detail="Incident not found for this user")
     return {"updated": True, "incident_id": incident_id, "status": payload.status}
@@ -381,12 +484,15 @@ def _build_dynamic_fallback_analysis(ml_data: MLAnomalyOutput) -> GreenOpsAnalys
 
 
 @app.post("/analyze", response_model=GreenOpsAnalysisResponse)
-async def analyze_anomaly(request: AnalysisRequest):
+async def analyze_anomaly(
+    request: AnalysisRequest,
+    current_user_id: Optional[str] = Depends(get_optional_user_id),
+):
     """
     نقطة الاتصال الرئيسية للتحليل:
-    1. تتحقق من وجود مدخل واحد فقط (إما scenario_id أو ml_data).
-    2. تعيد السيناريوهات الجاهزة أو النتائج المخزنة في الـ Cache.
-    3. تشغّل LangGraph مع مسار Fallback حتمي وتحفظ النتيجة في سجل user_id إن كان المستخدم مسجلاً.
+    - بدون Token: وضع Guest (لا يتم حفظ الحادثة).
+    - Token صالح: يتم استخراج user_id منه وحفظ الحادثة في سجله.
+    - Token غير صالح أو منتهي: 401 Unauthorized.
     """
     if bool(request.scenario_id) == bool(request.ml_data):
         raise HTTPException(
@@ -397,7 +503,7 @@ async def analyze_anomaly(request: AnalysisRequest):
     if request.scenario_id:
         if request.scenario_id in PRECOMPUTED_RESPONSES:
             result = PRECOMPUTED_RESPONSES[request.scenario_id]
-            save_user_incident(request.user_id, result.model_dump())
+            save_user_incident(current_user_id, result.model_dump())
             return result
         raise HTTPException(status_code=404, detail=f"Unknown scenario_id: {request.scenario_id}")
 
@@ -410,7 +516,7 @@ async def analyze_anomaly(request: AnalysisRequest):
     if request.use_cache and cache_key in ANALYSIS_CACHE:
         cached_item = ANALYSIS_CACHE[cache_key].model_copy()
         cached_item.from_cache = True
-        save_user_incident(request.user_id, cached_item.model_dump())
+        save_user_incident(current_user_id, cached_item.model_dump())
         return cached_item
 
     try:
@@ -440,5 +546,5 @@ async def analyze_anomaly(request: AnalysisRequest):
         result.anomaly_type = None
 
     ANALYSIS_CACHE[cache_key] = result
-    save_user_incident(request.user_id, result.model_dump())
+    save_user_incident(current_user_id, result.model_dump())
     return result

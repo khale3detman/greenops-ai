@@ -83,13 +83,11 @@ class ImpactSimulatorParams(BaseModel):
 # 7. الطلب والرد النهائي للـ API (Backend <-> Frontend)
 # ==========================================
 class AnalysisRequest(BaseModel):
-    scenario_id: Optional[str] = Field(default=None, example="scenario_01")
+    model_config = {"extra": "forbid"}
+
+    scenario_id: Optional[str] = Field(default=None, json_schema_extra={"example": "scenario_01"})
     ml_data: Optional[MLAnomalyOutput] = None
     use_cache: bool = True
-    user_id: Optional[str] = Field(
-        default=None,
-        description="Authenticated user_id to persist incident history; None/guest skips DB persistence",
-    )
 
 
 class GreenOpsAnalysisResponse(BaseModel):
@@ -117,15 +115,18 @@ class GreenOpsAnalysisResponse(BaseModel):
 # 8. عقود حسابات المستخدمين والسجل التاريخي (Phase 2)
 # ==========================================
 class UserRegisterRequest(BaseModel):
-    user_id: str = Field(..., min_length=3, max_length=40, example="khaled_24511914")
-    full_name: str = Field(..., min_length=2, max_length=80, example="Khaled Medhat Ahmed")
-    password: str = Field(..., min_length=4, max_length=128)
-    role: str = Field(default="Facility Manager", max_length=50)
+    model_config = {"extra": "forbid"}
+
+    user_id: str = Field(..., min_length=3, max_length=40, json_schema_extra={"example": "khaled_24511914"})
+    full_name: str = Field(..., min_length=2, max_length=80, json_schema_extra={"example": "Khaled Medhat Ahmed"})
+    password: str = Field(..., min_length=15, max_length=128)
 
 
 class UserLoginRequest(BaseModel):
-    user_id: str = Field(..., example="khaled")
-    password: str = Field(..., example="voltix123")
+    model_config = {"extra": "forbid"}
+
+    user_id: str = Field(..., min_length=1, max_length=40, json_schema_extra={"example": "khaled_24511914"})
+    password: str = Field(..., min_length=1, max_length=128)
 
 
 class UserProfileResponse(BaseModel):
@@ -133,6 +134,13 @@ class UserProfileResponse(BaseModel):
     full_name: str
     role: str
     is_guest: bool = False
+
+
+class AuthTokenResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_at: int
+    user: UserProfileResponse
 
 
 class IncidentRecord(BaseModel):
@@ -154,5 +162,6 @@ class IncidentRecord(BaseModel):
 
 
 class IncidentStatusUpdate(BaseModel):
-    user_id: str
+    model_config = {"extra": "forbid"}
+
     status: Literal["OPEN", "CONFIRMED_WASTE", "FALSE_ALARM", "RESOLVED"]
