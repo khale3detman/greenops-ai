@@ -1,105 +1,226 @@
-﻿# GreenOps AI: Agentic System
+# Agentic AI System — GreenOps AI
 
-LangGraph pipeline that takes an ML anomaly detection and returns a full bilingual (Arabic / English) analysis: it decides whether the excess consumption is a probable operational outlier, a justified seasonal peak, or uncertain due to incomplete evidence.
+The Agentic AI module is the investigation and reasoning layer of **GreenOps AI**.
 
-```python
-from agentic_system.workflow import run_greenops_pipeline
+While the Machine Learning component detects abnormal energy consumption, the Agentic AI system investigates the detected anomaly, gathers supporting evidence, evaluates possible causes, and generates an evidence-based explanation.
 
-response = run_greenops_pipeline(ml_data)   # MLAnomalyOutput -> GreenOpsAnalysisResponse
-```
+Its main purpose is to distinguish between genuine operational energy waste and unusual consumption caused by legitimate factors such as weather conditions or building activity.
 
-The backend (`POST /analyze` in `backend/main.py`) calls this function. If the pipeline raises (for example the LLM is down), the backend falls back to its own deterministic analysis, so the API always answers.
+**The system does not automatically classify every energy spike as waste.** It uses available evidence and Python-based validation to determine the final outcome.
+
+---
+
+## Responsibilities
+
+The `agentic_system/` module is responsible for:
+
+- Investigating detected energy anomalies.
+- Collecting relevant building, meter, weather, and peer-building data.
+- Validating the reliability and completeness of collected evidence.
+- Analyzing evidence using Python-based decision rules.
+- Generating possible explanations supported by the available evidence.
+- Producing structured bilingual reports (Arabic and English).
+
+---
 
 ## Architecture
 
+The module follows a structured workflow:
+
+```text
+ML Anomaly Output
+       |
+       v
+Investigation
+       |
+       v
+Evidence Validation
+       |
+       v
+Python-Based Analysis
+       |
+       v
+Reporting
+       |
+       v
+GreenOps Analysis Response
 ```
-START -> investigation -> analysis -> reporting -> END
+
+### 1. Investigation
+
+The Investigation component gathers contextual information about the detected anomaly.
+
+It uses the available tools to retrieve:
+
+- **Building Profile:** Building characteristics and operational information.
+- **Meter History:** Historical energy consumption readings.
+- **Weather Context:** Weather conditions around the anomaly timestamp.
+- **Peer Comparison:** Consumption patterns from comparable buildings.
+
+The investigation process can retry failed tool calls and expand the meter-history retrieval when additional historical context is needed.
+
+### 2. Evidence Validation
+
+Before the analysis stage, collected evidence is checked for reliability and consistency.
+
+This stage helps identify:
+
+- Missing or unavailable information.
+- Invalid or inconsistent values.
+- Insufficient evidence for a confident conclusion.
+- Evidence that should not be treated as confirmed findings.
+
+This prevents the system from treating incomplete or unreliable information as established facts.
+
+### 3. Python-Based Analysis
+
+Python is responsible for the final analytical decision.
+
+The analysis evaluates the available evidence and determines whether the anomaly represents:
+
+- `TRUE_OPERATIONAL_OUTLIER` — Evidence supports an abnormal operational consumption pattern.
+- `SEASONAL_PEAK` — The consumption increase is reasonably explained by seasonal or environmental conditions.
+- `UNCERTAIN` — Available evidence is insufficient to reach a reliable conclusion.
+
+The final classification is determined by the Python analysis logic, not by the language model.
+
+### 4. Reporting
+
+The Reporting component generates the final structured explanation.
+
+It uses Gemini to help select and formulate possible explanations based on the evidence and analysis results.
+
+The language model is not responsible for changing:
+
+- The final anomaly classification.
+- Validated factual findings.
+- Numerical analysis results.
+
+The reporting stage also supports Arabic and English output to make the results accessible to different users.
+
+---
+
+## Investigation Tools
+
+The Agentic AI module integrates with the following data-retrieval tools:
+
+| Tool | Purpose |
+|---|---|
+| `get_building_profile()` | Retrieves building information. |
+| `get_meter_history()` | Retrieves historical meter readings. |
+| `get_weather_context()` | Retrieves weather information. |
+| `compare_peer_buildings()` | Compares consumption with similar buildings. |
+
+These tools provide the contextual evidence required for anomaly investigation.
+
+---
+
+## Technology Stack
+
+- **Python** — Investigation logic, evidence validation, analysis, and workflow implementation.
+- **LangGraph** — Workflow orchestration.
+- **LangChain** — Language-model integration and structured output.
+- **Google Gemini** — Explanation generation and reporting assistance.
+- **Pydantic** — Structured data validation and response models.
+
+---
+
+## Design Principles
+
+The Agentic AI system follows several important principles:
+
+1. **Evidence-Based Reasoning:** Conclusions should be supported by retrieved evidence.
+2. **Python-Controlled Decisions:** The final classification is determined by Python logic.
+3. **Separation of Responsibilities:** Investigation, validation, analysis, and reporting are separate stages.
+4. **Uncertainty Awareness:** Missing or insufficient evidence should not be converted into a confirmed finding.
+5. **Controlled LLM Usage:** Gemini assists with explanations rather than making authoritative analytical decisions.
+6. **Bilingual Reporting:** Results are designed to be available in both Arabic and English.
+
+---
+
+## Module Structure
+
+```text
+agentic_system/
+│
+├── config.py
+├── state.py
+├── tools.py
+├── investigation.py
+├── analysis.py
+├── reporting.py
+├── output_validation.py
+├── workflow.py
+│
+└── tests/
+    ├── test_analysis.py
+    ├── test_reporting.py
+    └── test_review_fixes.py
 ```
 
-| Node | File | LLM calls | Role |
-|---|---|---|---|
-| `investigation` | `investigation.py` | 0 | **Investigation Agent.** Calls the 4 database tools in a fixed order and records every step in Arabic and English. |
-| `analysis` | `analysis.py` | 0 | Evidence validation (plain Python, not a third agent). Produces verified facts, a rule-based `verdict_hint`, and the `PeerBenchmarkResult`. |
-| `reporting` | `reporting.py` | 1 (+1 retry) | **Classification & Bilingual Reporting Agent.** Classifies the anomaly and writes the report via `.with_structured_output(GreenOpsAnalysisResponse)`. |
+### Main Files
 
-Shared state lives in `state.py`; thresholds and the LLM factory live in `config.py`.
+| File | Responsibility |
+|---|---|
+| `config.py` | Configuration values and investigation settings. |
+| `state.py` | Shared state used across workflow stages. |
+| `tools.py` | Tool definitions and data-access integration. |
+| `investigation.py` | Context collection and investigation logic. |
+| `analysis.py` | Evidence-based analytical decisions. |
+| `reporting.py` | Structured explanation and report generation. |
+| `output_validation.py` | Final output validation. |
+| `workflow.py` | LangGraph workflow definition and execution. |
 
-### Investigation Agent
+---
 
-Tools (`tools.py`) are thin LangChain `@tool` wrappers over `backend/db_tools.py`. No SQL is written in this package.
+## Integration Interface
 
-1. `get_building_profile(building_id)`
-2. `get_meter_history(building_id, timestamp)`
-3. `get_weather_context(site_id, timestamp)`
-4. `compare_peer_buildings(building_id, timestamp)`
+The module exposes the following pipeline interface for integration with the GreenOps backend:
 
-**Design decision:** the tools are independent and deterministic, so they are invoked in code in a fixed order rather than chosen by an LLM. This avoids extra LLM calls, cost, and latency, and makes the evidence gathering reproducible. A failing tool never stops the pipeline; it is recorded as missing evidence.
+```python
+run_greenops_pipeline(
+    ml_data: MLAnomalyOutput
+) -> GreenOpsAnalysisResponse
+```
 
-### Evidence analysis
+**Input:** `MLAnomalyOutput` — The anomaly information generated by the Machine Learning component.
 
-Only statements supported by data become verified facts (the ML finding, time of day, change vs. the previous reading, outdoor temperature, peer comparison). The rule-based hint (`verdict_hint`) follows conservative evidence rules:
+**Output:** `GreenOpsAnalysisResponse` — The structured result containing the investigation findings, final classification, explanations, and recommendations.
 
-- `SEASONAL_PEAK`: outdoor temperature is **known and extreme**, and either the deviation is minor (`< MINOR_DEVIATION_PCT`) or qualified peer buildings (`>= 2` with `MODERATE`/`HIGH` evidence strength) move in line with the target building.
-- `TRUE_OPERATIONAL_OUTLIER`: outdoor temperature is **known and non-extreme**, qualified peer buildings (`>= 2` with `MODERATE`/`HIGH` evidence strength) are available, and the target building's deviation sits well above the peer average (`peer_gap_pct > PEER_TOLERANCE_PCT`).
-- `UNCERTAIN`: missing or low-confidence evidence (including missing weather logs or insufficient peer buildings) or ambiguous cases — surfaced in the dashboard as a **`PRELIMINARY ASSESSMENT`** caution banner so operators verify missing logs before dispatching maintenance.
+The module follows the shared project schemas and is designed to integrate with the existing backend without changing the shared response contract.
 
-Thresholds are in `config.py` and mirror `backend/main.py`.
+---
 
-### Reporting Agent
+## Testing
 
-Exactly one structured LLM call. The model receives the verified facts, the hint, and the already-built steps and peer benchmark. It writes:
+The module includes tests for its main analytical and reporting behavior.
 
-- `confirmed_findings_*`: only statements backed by the verified facts.
-- `possible_explanations_*`: hedged hypotheses, never presented as proven.
-- Executive summaries, and 1 to 3 prioritized recommendations (monitoring only for `SEASONAL_PEAK`, verification-first for `UNCERTAIN` / `PRELIMINARY ASSESSMENT`).
+The tests are intended to verify:
 
-After the call, `finalize()` overwrites every factual field (`ml_detection`, `investigation_steps`, `peer_benchmark`, `simulator_params`, ids) from deterministic data, aligns the Arabic and English lists item by item, and validates the final `GreenOpsAnalysisResponse`. The model can never change a number.
+- Python-based anomaly classification.
+- Handling of insufficient or missing evidence.
+- Reporting behavior and structured outputs.
+- Output validation.
+- Protection against unsupported explanations.
 
-## Setup
-
-From the repository root:
+Run the tests from the project root:
 
 ```bash
-pip install -r requirements.txt
+pytest agentic_system/tests -q
 ```
 
-| Variable | Purpose |
-|---|---|
-| `GOOGLE_API_KEY` | Gemini API key (required for real LLM calls) |
-| `GREENOPS_LLM_MODEL` | Optional model override (default is set in `config.py`) |
-
-Never commit the key; `.env` is git-ignored.
-
-## Running
-
-Run everything from the repository root.
+Check Python compilation:
 
 ```bash
-# Tests (LLM is faked: no API key, no quota used)
-pytest agentic_system/tests
-
-# Check that the Gemini model is reachable and supports structured output
-python -m agentic_system.check_llm
-
-# One real end-to-end call on scenario 01 (uses one call of your quota)
-python -m agentic_system.try_live
+python -m compileall -q agentic_system
 ```
 
-## Tests
+---
 
-| File | Covers |
-|---|---|
-| `test_tools.py` | Tool wrappers over `db_tools` |
-| `test_investigation.py` | Evidence collection and bilingual steps |
-| `test_analysis.py` | Facts, verdict hint, peer benchmark |
-| `test_reporting.py` | Structured output handling and `finalize()` |
-| `test_workflow.py` | End-to-end pipeline, backend integration, and backend fallback when the LLM fails |
+## Role in GreenOps AI
 
-## Constraints followed
+The Agentic AI module transforms anomaly detection into contextual energy investigation.
 
-- `shared/schemas.py` is not modified.
-- No new SQL; only `backend/db_tools.py` functions are used.
-- `.with_structured_output(GreenOpsAnalysisResponse)` for the report.
-- `confirmed_findings` and `possible_explanations` are kept separate.
-- Investigation steps are recorded in Arabic and English.
-- One LLM call per request (plus one retry on malformed output) and no extra agents.
+Instead of simply reporting that energy consumption is unusually high, it investigates **why** the increase may have happened, evaluates the available evidence, and communicates the result in an understandable report.
+
+**GreenOps AI — Don't just monitor resources. Understand them.**
