@@ -262,7 +262,7 @@ def finalize(
     confirmed_ar = list(a.facts_ar)
 
     # Keep the final classification produced by the reporting LLM.
-    final_anomaly_type = raw.anomaly_type
+    final_anomaly_type = a.verdict_hint
     verified_report = build_verified_report_text(ml, a, final_anomaly_type)
 
     # Possible explanations remain LLM-generated hypotheses (with deterministic fallback).
