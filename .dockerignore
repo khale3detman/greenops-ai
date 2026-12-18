@@ -1,0 +1,12 @@
+.git
+.gitignore
+.env
+.env.*
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.vscode
+.idea
+*.log
+ml_pipeline/outputs/no_waste_readings.csv
+# Keep shared/greenops.db included so ensure_db_seeded() can seed /data/greenops.db on first boot.
