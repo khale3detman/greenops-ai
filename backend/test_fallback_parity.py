@@ -168,3 +168,40 @@ def test_analyze_endpoint_fallback_matches_agent_on_single_peer_and_populates_fi
     assert len(body["evidence"]["explanation_sources"]) == len(body["evidence"]["possible_explanations_ar"])
     assert body["simulator_params"]["potential_cost_savings"] == 0.0
     assert body["simulator_params"]["potential_energy_savings_kwh"] == 0.0
+
+
+@pytest.mark.parametrize(
+    "scenario_id,expected_status,expected_type,zero_savings",
+    [
+        ("scenario_01", "CONFIRMED", "TRUE_OPERATIONAL_OUTLIER", False),
+        ("scenario_02", "CONFIRMED", "SEASONAL_PEAK", True),
+        ("scenario_03", "CONFIRMED", "TRUE_OPERATIONAL_OUTLIER", False),
+        ("scenario_04", "PRELIMINARY", None, True),
+    ],
+)
+def test_precomputed_scenarios_match_deterministic_pipeline(scenario_id, expected_status, expected_type, zero_savings):
+    from backend.scenarios_data import PRECOMPUTED_RESPONSES
+
+    cur = PRECOMPUTED_RESPONSES[scenario_id]
+    det = main._build_dynamic_fallback_analysis(cur.ml_detection)
+
+    assert cur.assessment_status == expected_status
+    assert cur.anomaly_type == expected_type
+    assert cur.assessment_status == det.assessment_status
+    assert cur.anomaly_type == det.anomaly_type
+    assert cur.decision_rule == det.decision_rule
+    assert cur.evidence_quality == det.evidence_quality
+    assert cur.peer_benchmark == det.peer_benchmark
+    assert cur.evidence.confirmed_findings_en == det.evidence.confirmed_findings_en
+    assert cur.evidence.confirmed_findings_ar == det.evidence.confirmed_findings_ar
+    assert cur.simulator_params == det.simulator_params
+    _assert_explainability_complete(cur)
+
+    if zero_savings:
+        assert cur.simulator_params.excess_kwh == 0.0
+        assert cur.simulator_params.potential_energy_savings_kwh == 0.0
+        assert cur.simulator_params.potential_cost_savings == 0.0
+        assert cur.simulator_params.potential_co2_reduction_kg == 0.0
+    else:
+        assert cur.simulator_params.potential_energy_savings_kwh > 0.0
+        assert cur.simulator_params.potential_cost_savings > 0.0
