@@ -79,7 +79,7 @@ def test_register_policy_role_lock_and_duplicate(api_env):
     # Short password rejected
     assert client.post(
         "/auth/register",
-        json={"user_id": "alice", "full_name": "Alice Test", "password": "too short"},
+        json={"user_id": "alice", "full_name": "Alice Test", "password": "short12"},
     ).status_code == 422
 
     # Client-supplied role rejected (backend owns roles)

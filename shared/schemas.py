@@ -127,7 +127,7 @@ class UserRegisterRequest(BaseModel):
 
     user_id: str = Field(..., min_length=3, max_length=40, json_schema_extra={"example": "khaled_24511914"})
     full_name: str = Field(..., min_length=2, max_length=80, json_schema_extra={"example": "Khaled Medhat Ahmed"})
-    password: str = Field(..., min_length=15, max_length=128)
+    password: str = Field(..., min_length=8, max_length=128)
 
 
 class UserLoginRequest(BaseModel):

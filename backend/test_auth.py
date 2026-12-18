@@ -113,12 +113,12 @@ def test_malformed_and_invalid_claims_rejected(isolated_env: Path):
 def test_password_policy_and_600k_hash_and_backend_role(isolated_env: Path):
     db_tools.init_auth_and_history_tables()
 
-    assert "error" in db_tools.register_user("user1", "User One", "a" * 14)
+    assert "error" in db_tools.register_user("user1", "User One", "a" * 7)
     assert "error" in db_tools.register_user("user1", "User One", "a" * 129)
 
-    simple_15 = "a" * 15  # lowercase only, no forced complexity rules
-    r1 = db_tools.register_user("user1", "User One", simple_15)
-    r2 = db_tools.register_user("user2", "User Two", simple_15)
+    simple_8 = "a" * 8  # lowercase only, no forced complexity rules
+    r1 = db_tools.register_user("user1", "User One", simple_8)
+    r2 = db_tools.register_user("user2", "User Two", simple_8)
     assert r1["role"] == "Facility Manager"
     assert r2["role"] == "Facility Manager"
 
@@ -128,7 +128,7 @@ def test_password_policy_and_600k_hash_and_backend_role(isolated_env: Path):
     conn.close()
 
     assert rows["user1"]["hash_iterations"] == 600_000
-    assert rows["user1"]["password_hash"] != simple_15
+    assert rows["user1"]["password_hash"] != simple_8
     assert rows["user1"]["salt"] != rows["user2"]["salt"]
     assert rows["user1"]["password_hash"] != rows["user2"]["password_hash"]
 
