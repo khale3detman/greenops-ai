@@ -3,6 +3,7 @@ import hmac
 import json
 import os
 import secrets
+import shutil
 import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -12,6 +13,7 @@ import math
 from datetime import datetime
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_DB_PATH = BASE_DIR / "shared" / "greenops.db"
 DB_PATH = Path(os.getenv("GREENOPS_DB_PATH", str(BASE_DIR / "shared" / "greenops.db")))
 
 PBKDF2_ALGORITHM = "sha256"
@@ -27,6 +29,32 @@ def _get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def ensure_db_seeded() -> bool:
+    """Copy bundled BDG2 seed DB into a configured external path (e.g. Railway Volume) once."""
+    env_db_path = os.getenv("GREENOPS_DB_PATH", "").strip()
+    if not env_db_path:
+        return False
+    target_path = DB_PATH.resolve()
+    if Path(env_db_path).resolve() != target_path:
+        return False
+    seed_path = DEFAULT_DB_PATH.resolve()
+    if target_path == seed_path:
+        return False
+    if target_path.exists() and target_path.stat().st_size > 0:
+        return False
+    if not seed_path.exists() or seed_path.stat().st_size == 0:
+        return False
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = DB_PATH.with_name(f".{DB_PATH.name}.seed.tmp")
+    try:
+        shutil.copy2(seed_path, tmp_path)
+        os.replace(tmp_path, DB_PATH)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    return True
 
 
 # ==========================================
@@ -480,6 +508,7 @@ def init_auth_and_history_tables() -> None:
     - ????? ?????: ????? ??????? ???????? ????? ?????? ?????? ?????? legacy:<incident_id>?
       ???? ????????? ??? ????? ?????? ??? ??? ?? ?? ????????.
     """
+    ensure_db_seeded()
     conn = _get_connection()
     try:
         conn.execute(
