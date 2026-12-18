@@ -1,7 +1,6 @@
 from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
-
 # ==========================================
 # 1. مخرجات موديل تعلم الآلة (ML Engineer Output)
 # ==========================================
@@ -51,6 +50,21 @@ class EvidenceReport(BaseModel):
     confirmed_findings_ar: List[str]
     possible_explanations_en: List[str]
     possible_explanations_ar: List[str]
+    # Optional, aligned with possible_explanations_*: the evidence categories each
+    # hypothesis relies on (e.g. ["weather", "peers"]). An empty list means the
+    # hypothesis is not directly supported by the collected evidence.
+    explanation_sources: List[List[str]] = Field(default_factory=list)
+
+
+class EvidenceQuality(BaseModel):
+    """Outcome of the deterministic Evidence Validation Layer (explainability only)."""
+    completeness: Literal["COMPLETE", "PARTIAL", "INSUFFICIENT"]
+    reliability: Literal["HIGH", "MEDIUM", "LOW"]
+    consistency: Literal["CONSISTENT", "CONFLICTING", "NOT_ASSESSABLE"]
+    can_classify: bool
+    missing_evidence: List[str] = Field(default_factory=list)
+    warnings_en: List[str] = Field(default_factory=list)
+    warnings_ar: List[str] = Field(default_factory=list)
 
 
 # ==========================================
@@ -93,7 +107,11 @@ class GreenOpsAnalysisResponse(BaseModel):
     from_cache: bool = False
     anomaly_type: Literal["TRUE_OPERATIONAL_OUTLIER", "SEASONAL_PEAK", "UNCERTAIN"] = Field(
         default="UNCERTAIN",
-        description="Deterministic Python classification: operational outlier, seasonal peak, or insufficient evidence",
+        description=(
+            "Distinguishes true operational waste from justified seasonal/exam peaks. "
+            "UNCERTAIN means the evidence was insufficient, unreliable or conflicting; "
+            "it is also the safe default so a missing value is never read as a confirmed anomaly."
+        ),
     )
     ml_detection: MLAnomalyOutput
     investigation_steps: List[InvestigationStep]
@@ -103,8 +121,8 @@ class GreenOpsAnalysisResponse(BaseModel):
     executive_summary_ar: str
     recommendations: List[ActionRecommendation]
     simulator_params: ImpactSimulatorParams
-
-class ReportingDraft(BaseModel):
-    """Language-only LLM output. It cannot set summaries, classification, or recommendations."""
-    possible_explanations_en: List[str] = Field(default_factory=list, max_length=3)
-    possible_explanations_ar: List[str] = Field(default_factory=list, max_length=3)
+    # Optional explainability fields (older clients simply ignore them).
+    decision_rule: Optional[str] = Field(
+        default=None, description="Id of the deterministic rule that produced anomaly_type"
+    )
+    evidence_quality: Optional[EvidenceQuality] = None
