@@ -17,71 +17,74 @@ from .tools import (
 logger = logging.getLogger("greenops_agents")
 
 
-def _safe_call(tool_obj, args: Dict[str, Any], default: Any) -> Any:
-    """Run one tool safely. A failed tool becomes missing evidence."""
-    try:
-        return tool_obj.invoke(args)
-    except Exception as exc:
-        logger.exception("Investigation tool %s failed", tool_obj.name)
-        return default
+def _safe_call(
+    tool_obj,
+    args: Dict[str, Any],
+    default: Any,
+    max_attempts: int = None,
+) -> Any:
+    """Call a tool with configured retries and preserve final failure metadata."""
+    from . import config
+
+    attempts = max_attempts if max_attempts is not None else config.TOOL_RETRY_COUNT + 1
+    last_error = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            return tool_obj.invoke(args)
+        except Exception as exc:
+            last_error = exc
+            logger.warning(
+                "Investigation tool %s failed (attempt %d/%d): %s",
+                tool_obj.name, attempt, attempts, exc,
+            )
+    logger.error("Investigation tool %s failed after %d attempts", tool_obj.name, attempts)
+    if isinstance(default, dict):
+        return {**default, "tool_error": str(last_error)}
+    return {"tool_error": str(last_error), "fallback": default}
 
 
 def _is_error(result: Any) -> bool:
-    return isinstance(result, dict) and "error" in result
+    return isinstance(result, dict) and ("error" in result or "tool_error" in result)
 
 
-def collect_evidence(ml: MLAnomalyOutput) -> Dict[str, Any]:
+def collect_evidence(ml: MLAnomalyOutput, history_limit: int = None) -> Dict[str, Any]:
     """Collect independent evidence sources concurrently."""
-
+    from . import config
+    if history_limit is None:
+        history_limit = config.INITIAL_HISTORY_LIMIT
     jobs = {
-        "get_building_profile": (
-            get_building_profile,
-            {"building_id": ml.building_id},
-            {"error": "tool failed"},
-        ),
-        "get_meter_history": (
-            get_meter_history,
-            {
-                "building_id": ml.building_id,
-                "timestamp": ml.timestamp,
-            },
-            [],
-        ),
-        "get_weather_context": (
-            get_weather_context,
-            {
-                "site_id": ml.site_id,
-                "timestamp": ml.timestamp,
-            },
-            {"air_temperature": None, "note": "tool failed"},
-        ),
-        "compare_peer_buildings": (
-            compare_peer_buildings,
-            {
-                "building_id": ml.building_id,
-                "timestamp": ml.timestamp,
-            },
-            {"error": "tool failed"},
-        ),
+        "get_building_profile": (get_building_profile, {"building_id": ml.building_id}, {"error": "tool failed"}),
+        "get_meter_history": (get_meter_history, {"building_id": ml.building_id, "timestamp": ml.timestamp, "limit": history_limit}, {"tool_error": "tool failed"}),
+        "get_weather_context": (get_weather_context, {"site_id": ml.site_id, "timestamp": ml.timestamp}, {"air_temperature": None, "note": "tool failed"}),
+        "compare_peer_buildings": (compare_peer_buildings, {"building_id": ml.building_id, "timestamp": ml.timestamp}, {"error": "tool failed"}),
     }
-
     results = {}
-
-    with ThreadPoolExecutor(
-        max_workers=4,
-        thread_name_prefix="greenops-investigation",
-    ) as executor:
-        futures = {
-            key: executor.submit(_safe_call, tool, args, default)
-            for key, (tool, args, default) in jobs.items()
-        }
-
-        # Preserve deterministic result ordering.
+    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="greenops-investigation") as executor:
+        futures = {key: executor.submit(_safe_call, tool, args, default) for key, (tool, args, default) in jobs.items()}
         for key in jobs:
             results[key] = futures[key].result()
-
     return results
 
+
+def retry_investigation_node(state: GreenOpsState) -> GreenOpsState:
+    """Retry failed sources once; expand meter history when it is merely too short."""
+    from . import config
+    from .evidence_validation import validate_evidence
+    ml = state["ml_data"]
+    evidence = dict(state.get("evidence", {}))
+    validation = validate_evidence(evidence)
+    retryable = set(validation["retryable_tools"])
+    if "get_meter_history" in validation["missing_evidence"]:
+        retryable.add("get_meter_history")
+    if "get_building_profile" in retryable:
+        evidence["get_building_profile"] = _safe_call(get_building_profile, {"building_id": ml.building_id}, {"error": "tool failed"})
+    if "get_meter_history" in retryable:
+        evidence["get_meter_history"] = _safe_call(get_meter_history, {"building_id": ml.building_id, "timestamp": ml.timestamp, "limit": config.EXPANDED_HISTORY_LIMIT}, {"tool_error": "tool failed"})
+    if "get_weather_context" in retryable:
+        evidence["get_weather_context"] = _safe_call(get_weather_context, {"site_id": ml.site_id, "timestamp": ml.timestamp}, {"air_temperature": None})
+    if "compare_peer_buildings" in retryable:
+        evidence["compare_peer_buildings"] = _safe_call(compare_peer_buildings, {"building_id": ml.building_id, "timestamp": ml.timestamp}, {"error": "tool failed"})
+    return {"evidence": evidence, "investigation_round": state.get("investigation_round", 0) + 1, "investigation_steps": build_steps(ml, evidence)}
 
 def build_steps(
     ml: MLAnomalyOutput,
@@ -149,7 +152,7 @@ def build_steps(
         )
 
     # 3. Meter history
-    if history:
+    if isinstance(history, list) and history:
         add(
             "Historical Data Retrieved",
             "get_meter_history",
@@ -184,8 +187,8 @@ def build_steps(
                 "at this time."
             ),
             (
-                f"?? ???? ??? ??? ?????? '{ml.site_id}' "
-                "?? ??? ???????."
+                f"لم تتوفر بيانات طقس للموقع "
+                f"{ml.site_id} في وقت القراءة."
             ),
         )
     else:
@@ -197,8 +200,8 @@ def build_steps(
                 f"was {temp} C."
             ),
             (
-                f"???? ???? ??????? ???????? ?? ?????? "
-                f"'{ml.site_id}' ????? {temp} ???? ?????."
+                f"كانت درجة الحرارة الخارجية في الموقع "
+                f"{ml.site_id} تساوي {temp} درجة مئوية."
             ),
         )
 
@@ -207,7 +210,7 @@ def build_steps(
             "24-Hour Weather Analysis",
             "get_weather_context",
             f"24-hour average temperature: {avg_24} C.",
-            f"????? ???? ??????? ???? 24 ????: {avg_24} ???? ?????.",
+            f"متوسط درجة الحرارة الخارجية خلال 24 ساعة: {avg_24} درجة مئوية.",
         )
 
     if avg_72 is not None:
@@ -215,7 +218,7 @@ def build_steps(
             "72-Hour Weather Analysis",
             "get_weather_context",
             f"72-hour average temperature: {avg_72} C.",
-            f"????? ???? ??????? ???? 72 ????: {avg_72} ???? ?????.",
+            f"متوسط درجة الحرارة الخارجية خلال 72 ساعة: {avg_72} درجة مئوية.",
         )
 
     # 5. Peer benchmark
@@ -260,8 +263,8 @@ def investigation_node(state: GreenOpsState) -> GreenOpsState:
 
     ml = state["ml_data"]
     evidence = collect_evidence(ml)
-
     return {
         "evidence": evidence,
+        "investigation_round": 0,
         "investigation_steps": build_steps(ml, evidence),
     }

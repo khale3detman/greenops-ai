@@ -549,7 +549,7 @@ async def _execute_ml_analysis(
         logger.error(f"Agentic pipeline error ({exc}); using deterministic SQLite fallback.")
         result = _build_dynamic_fallback_analysis(ml_data)
 
-    if result.executive_summary_en.startswith("PRELIMINARY ASSESSMENT"):
+    if result.anomaly_type == "UNCERTAIN" or result.executive_summary_en.startswith("PRELIMINARY ASSESSMENT"):
         result.assessment_status = "PRELIMINARY"
         result.anomaly_type = None
 

@@ -57,7 +57,7 @@ def test_peer_benchmark_object_is_valid():
 
 def test_node_writes_analysis_and_peer_benchmark():
     out = analysis_node({"ml_data": ML, "evidence": collect_evidence(ML)})
-    assert set(out) == {"analysis", "peer_benchmark"}
+    assert set(out) == {"analysis", "validation", "peer_benchmark"}
 
 def test_missing_weather_with_aligned_peers_and_minor_dev_is_uncertain():
     ev = {**SEASONAL_EVIDENCE, "get_weather_context": {}}

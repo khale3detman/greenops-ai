@@ -105,9 +105,9 @@ class GreenOpsAnalysisResponse(BaseModel):
         default="CONFIRMED",
         description="CONFIRMED when contextual evidence is sufficient; PRELIMINARY when weather/peer data is missing",
     )
-    anomaly_type: Optional[Literal["TRUE_OPERATIONAL_OUTLIER", "SEASONAL_PEAK"]] = Field(
-        default="TRUE_OPERATIONAL_OUTLIER",
-        description="Distinguishes true operational waste from justified seasonal peaks; None when PRELIMINARY",
+    anomaly_type: Optional[Literal["TRUE_OPERATIONAL_OUTLIER", "SEASONAL_PEAK", "UNCERTAIN"]] = Field(
+        default="UNCERTAIN",
+        description="Operational outlier, seasonal peak, UNCERTAIN (internal pipeline), or None when PRELIMINARY at API boundary",
     )
     ml_detection: MLAnomalyOutput
     investigation_steps: List[InvestigationStep]
@@ -117,6 +117,12 @@ class GreenOpsAnalysisResponse(BaseModel):
     executive_summary_ar: str
     recommendations: List[ActionRecommendation]
     simulator_params: ImpactSimulatorParams
+
+
+class ReportingDraft(BaseModel):
+    """Language-only LLM output. It cannot set summaries, classification, or recommendations."""
+    possible_explanations_en: List[str] = Field(default_factory=list, max_length=3)
+    possible_explanations_ar: List[str] = Field(default_factory=list, max_length=3)
 
 
 # ==========================================

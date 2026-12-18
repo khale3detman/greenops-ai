@@ -1,7 +1,5 @@
 """Evidence analysis & validation (node 2 of the workflow) - pure Python, NO LLM.
-
 Turns the raw tool output into verified FACTS and a rule-based verdict HINT.
-
   * Facts  -> later become `confirmed_findings` (only statements the data supports).
   * Hint   -> a suggestion for the reporting agent. Inferences/causes are NOT created
               here: the LLM puts those in `possible_explanations`.
@@ -43,13 +41,11 @@ def _signed(value: float) -> str:
 
 def analyze_evidence(ml: MLAnomalyOutput, ev: Dict[str, Any]) -> EvidenceAnalysis:
     a = EvidenceAnalysis()
-
     # --- the ML finding itself ---
     a.fact(f"Actual consumption was {ml.actual_kwh} kWh vs {ml.expected_kwh} kWh expected: "
            f"{ml.excess_kwh} kWh excess (+{ml.deviation_percentage}%).",
            f"الاستهلاك الفعلي {ml.actual_kwh} كيلوواط/ساعة مقابل {ml.expected_kwh} متوقع: "
            f"زيادة {ml.excess_kwh} كيلوواط/ساعة (+{ml.deviation_percentage}%).")
-
     # --- time context (derived only from the timestamp) ---
     try:
         dt = datetime.fromisoformat(ml.timestamp)
@@ -60,9 +56,10 @@ def analyze_evidence(ml: MLAnomalyOutput, ev: Dict[str, Any]) -> EvidenceAnalysi
                f"القراءة سُجلت الساعة {dt.strftime('%H:%M')} يوم {a.weekday_ar}.")
     except ValueError:
         a.missing_evidence.append("timestamp_unparseable")
-
     # --- meter history ---
     history = ev.get("get_meter_history", [])
+    if not isinstance(history, list):
+        history = []
     valid_history = [
         r for r in history
         if r.get("timestamp") != ml.timestamp
@@ -136,8 +133,7 @@ def analyze_evidence(ml: MLAnomalyOutput, ev: Dict[str, Any]) -> EvidenceAnalysi
                 "were recorded during the previous 24 hours.",
                 f"تم تسجيل {extreme_hours} قراءة لدرجات حرارة متطرفة "
                 "خلال آخر 24 ساعة."
-            )
-         
+            )   
     # --- peers ---
     peers = ev.get("compare_peer_buildings", {})
     peer_count = peers.get("compared_buildings_count", 0)
@@ -190,13 +186,17 @@ def analyze_evidence(ml: MLAnomalyOutput, ev: Dict[str, Any]) -> EvidenceAnalysi
             f"(المتوسط {a.peers_avg_pct}%، قوة الدليل {a.peer_strength})."
         )
     # --- conservative rule-based verdict ---
+    from .evidence_validation import validate_evidence
+    validation = validate_evidence(ev)
     weather_known = a.temperature_c is not None
     peers_reliable = (
-        a.peers_count >= 2
+        a.peers_count >= config.MIN_RELIABLE_PEERS
         and a.peer_strength in ("MODERATE", "HIGH")
         and a.peer_gap_pct is not None
     )
-    if (
+    if not validation["can_classify"]:
+        a.verdict_hint = "UNCERTAIN"
+    elif (
         weather_known
         and a.extreme_weather
         and (
@@ -233,9 +233,11 @@ def build_peer_benchmark(ml: MLAnomalyOutput, a: EvidenceAnalysis) -> PeerBenchm
         peers_avg_deviation_pct=a.peers_avg_pct, evidence_strength=a.peer_strength,
         summary_en=en, summary_ar=ar)
 
-
 def analysis_node(state: GreenOpsState) -> GreenOpsState:
-    """LangGraph node: reads `ml_data` + `evidence`, writes `analysis` + `peer_benchmark`."""
+    """Final Python decision node; never delegates classification to the LLM."""
+    from .evidence_validation import validate_evidence
     ml = state["ml_data"]
+    validation = validate_evidence(state["evidence"])
     a = analyze_evidence(ml, state["evidence"])
-    return {"analysis": a, "peer_benchmark": build_peer_benchmark(ml, a)}
+    a.missing_evidence = sorted(set(a.missing_evidence + validation["missing_evidence"]))
+    return {"analysis": a, "validation": validation, "peer_benchmark": build_peer_benchmark(ml, a)}

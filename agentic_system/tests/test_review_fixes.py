@@ -42,8 +42,8 @@ def test_uncertain_case_is_marked_preliminary_with_a_caveat():
     ev = {"get_meter_history": HISTORY, "get_weather_context": {"air_temperature": None},
           "compare_peer_buildings": PEERS_NOT_ALIGNED}
     a, r = _run(ML, ev)
-    assert r.executive_summary_en.startswith(reporting.PRELIM_EN)
-    assert r.executive_summary_ar.startswith(reporting.PRELIM_AR)
+    assert r.executive_summary_en.startswith("PRELIMINARY ASSESSMENT")
+    assert r.executive_summary_ar.startswith("تقييم أولي")
     assert "weather data" in r.evidence.possible_explanations_en[0]
     assert "بيانات الطقس" in r.evidence.possible_explanations_ar[0]
     assert len(r.evidence.possible_explanations_en) == len(r.evidence.possible_explanations_ar)
@@ -51,4 +51,4 @@ def test_uncertain_case_is_marked_preliminary_with_a_caveat():
 def test_confident_case_is_not_marked_preliminary():
     a, r = _run(ML, collect_evidence(ML))
     assert a.verdict_hint == "TRUE_OPERATIONAL_OUTLIER"
-    assert not r.executive_summary_en.startswith(reporting.PRELIM_EN)
+    assert not r.executive_summary_en.startswith("PRELIMINARY ASSESSMENT")
