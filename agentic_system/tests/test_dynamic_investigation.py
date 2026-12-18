@@ -106,7 +106,7 @@ def test_truncated_unusable_history_is_re_queried_with_a_larger_window(monkeypat
                   [{"timestamp": TS, "actual_kwh": 150.0, "expected_kwh": 100.0}])
     out = run()
     assert w.calls["get_meter_history"] == 2
-    limits = [a[2] for a, _ in w.args["get_meter_history"]]      # tool wrapper passes limit positionally
+    limits = [kw["limit"] if "limit" in kw else a[2] for a, kw in w.args["get_meter_history"]]
     assert limits == [config.HISTORY_DEFAULT_LIMIT, config.HISTORY_EXPANDED_LIMIT]
     assert out["investigation_log"][0]["action"] == "expand_meter_history"
     assert "meter_history" not in out["validation"].missing_evidence
