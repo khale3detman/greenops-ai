@@ -1,7 +1,6 @@
 from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
-
 # ==========================================
 # 1. مخرجات موديل تعلم الآلة (ML Engineer Output)
 # ==========================================
@@ -17,7 +16,6 @@ class MLAnomalyOutput(BaseModel):
     deviation_percentage: float = Field(..., example=60.7)
     severity: Literal["Low", "Medium", "High"] = Field(..., example="High")
 
-
 # ==========================================
 # 2. خطوات التحقيق (لإظهار الاستدلال للمحكمين)
 # ==========================================
@@ -27,7 +25,6 @@ class InvestigationStep(BaseModel):
     tool_used: str = Field(..., example="get_weather_context")
     summary_en: str
     summary_ar: str
-
 
 # ==========================================
 # 3. المقارنة بالمباني المثيلة (Peer Benchmarking)
@@ -42,7 +39,6 @@ class PeerBenchmarkResult(BaseModel):
     summary_en: str
     summary_ar: str
 
-
 # ==========================================
 # 4. الأدلة والتفسيرات (فصل المؤكد عن المحتمل)
 # ==========================================
@@ -51,7 +47,20 @@ class EvidenceReport(BaseModel):
     confirmed_findings_ar: List[str]
     possible_explanations_en: List[str]
     possible_explanations_ar: List[str]
+    # Optional, aligned with possible_explanations_*: the evidence categories each
+    # hypothesis relies on (e.g. ["weather", "peers"]). An empty list means the
+    # hypothesis is not directly supported by the collected evidence.
+    explanation_sources: List[List[str]] = Field(default_factory=list)
 
+class EvidenceQuality(BaseModel):
+    """Outcome of the deterministic Evidence Validation Layer (explainability only)."""
+    completeness: Literal["COMPLETE", "PARTIAL", "INSUFFICIENT"]
+    reliability: Literal["HIGH", "MEDIUM", "LOW"]
+    consistency: Literal["CONSISTENT", "CONFLICTING", "NOT_ASSESSABLE"]
+    can_classify: bool
+    missing_evidence: List[str] = Field(default_factory=list)
+    warnings_en: List[str] = Field(default_factory=list)
+    warnings_ar: List[str] = Field(default_factory=list)
 
 # ==========================================
 # 5. التوصيات المرتبة بالأولوية
@@ -62,7 +71,6 @@ class ActionRecommendation(BaseModel):
     action_ar: str
     expected_impact_en: str
     expected_impact_ar: str
-
 
 # ==========================================
 # 6. معاملات الحاسبة ومحاكاة القرارات (What-If Simulator)
@@ -78,7 +86,6 @@ class ImpactSimulatorParams(BaseModel):
     disclaimer_en: str = "Estimated potential savings based on scenario simulation, not actual realized savings."
     disclaimer_ar: str = "توفير افتراضي متوقع بناءً على محاكاة السيناريو، وليس توفيراً تحقق فعلياً."
 
-
 # ==========================================
 # 7. الطلب والرد النهائي للـ API (Backend <-> Frontend)
 # ==========================================
@@ -89,14 +96,12 @@ class AnalysisRequest(BaseModel):
     ml_data: Optional[MLAnomalyOutput] = None
     use_cache: bool = True
 
-
 class AnalyzePointRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     building_id: str = Field(..., min_length=1, max_length=120, json_schema_extra={"example": "Rat_education_Theo"})
     timestamp: str = Field(..., min_length=1, max_length=64, json_schema_extra={"example": "2016-09-08 12:00:00"})
     use_cache: bool = True
-
 
 class GreenOpsAnalysisResponse(BaseModel):
     scenario_id: str
@@ -117,13 +122,11 @@ class GreenOpsAnalysisResponse(BaseModel):
     executive_summary_ar: str
     recommendations: List[ActionRecommendation]
     simulator_params: ImpactSimulatorParams
-
-
-class ReportingDraft(BaseModel):
-    """Language-only LLM output. It cannot set summaries, classification, or recommendations."""
-    possible_explanations_en: List[str] = Field(default_factory=list, max_length=3)
-    possible_explanations_ar: List[str] = Field(default_factory=list, max_length=3)
-
+    # Optional explainability fields (older clients simply ignore them).
+    decision_rule: Optional[str] = Field(
+        default=None, description="Id of the deterministic rule that produced anomaly_type"
+    )
+    evidence_quality: Optional[EvidenceQuality] = None
 
 # ==========================================
 # 8. عقود حسابات المستخدمين والسجل التاريخي (Phase 2)
@@ -135,13 +138,11 @@ class UserRegisterRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=80, json_schema_extra={"example": "Khaled Medhat Ahmed"})
     password: str = Field(..., min_length=8, max_length=128)
 
-
 class UserLoginRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     user_id: str = Field(..., min_length=1, max_length=40, json_schema_extra={"example": "khaled_24511914"})
     password: str = Field(..., min_length=1, max_length=128)
-
 
 class UserProfileResponse(BaseModel):
     user_id: str
@@ -149,13 +150,11 @@ class UserProfileResponse(BaseModel):
     role: str
     is_guest: bool = False
 
-
 class AuthTokenResponse(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"
     expires_at: int
     user: UserProfileResponse
-
 
 class IncidentRecord(BaseModel):
     incident_id: int
@@ -177,7 +176,6 @@ class IncidentRecord(BaseModel):
     updated_at: Optional[str] = None
     reviewed_at: Optional[str] = None
     reviewed_by: Optional[str] = None
-
 
 class IncidentStatusUpdate(BaseModel):
     model_config = {"extra": "forbid"}
